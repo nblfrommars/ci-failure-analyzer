@@ -6,6 +6,7 @@ public enum OrchestratorEvent {
     DEPLOY_FAILED,
     TEST_PASSED,
     TEST_FAILED,
+    TEST_NEEDS_HUMAN,
     TRIAGE_APP_BUG,
     TRIAGE_STALE_TEST,
     TRIAGE_NEEDS_HUMAN,

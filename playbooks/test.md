@@ -40,10 +40,12 @@ Không dùng `exec`, không dùng `deploy-mcp`, không sửa code app, không me
 
 ## JSON contract
 
+Kết thúc task bằng đúng một JSON object. Sao chép `task_id` từ đầu vào. Trả `status: "ok"`, `passed: true` và `failures: []` khi `run_tests` xác nhận Playwright pass.
+
 ```json
 {
   "task_id": "run-142-test",
-  "status": "ok|failed|needs_human",
+  "status": "ok",
   "output": {
     "passed": true,
     "failures": [],
@@ -53,4 +55,4 @@ Không dùng `exec`, không dùng `deploy-mcp`, không sửa code app, không me
 }
 ```
 
-Nếu không đủ bằng chứng để phân biệt `APP_BUG` và `STALE_TEST`, trả `needs_human`; không tự gọi rollback.
+Khi Playwright báo test fail, trả `status: "failed"`, `passed: false` và `failures` chứa `title` cùng `error` cho từng lỗi có bằng chứng. Chỉ giữ đoạn lỗi liên quan đã lọc dữ liệu nhạy cảm. Orchestrator gửi bằng chứng cho Triage để phân loại `APP_BUG` và `STALE_TEST`. Khi tool lỗi, timeout hoặc thiếu bằng chứng Playwright, trả `status: "needs_human"` và ghi lý do ngắn trong `summary`.

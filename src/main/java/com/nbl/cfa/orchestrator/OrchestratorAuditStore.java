@@ -2,6 +2,7 @@ package com.nbl.cfa.orchestrator;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 /** Lưu state hiện tại và lịch sử transition của Orchestrator. */
 @Repository
@@ -34,7 +35,14 @@ public class OrchestratorAuditStore {
                 .single();
     }
 
-    public void updateState(long runId, OrchestratorState state) {
+    @Transactional
+    public void recordTransition(long runId, OrchestratorState fromState, OrchestratorEvent event,
+                                 OrchestratorState toState, String agentId, String status, String payloadJson) {
+        updateState(runId, toState);
+        recordEvent(runId, fromState, event, toState, agentId, status, payloadJson);
+    }
+
+    private void updateState(long runId, OrchestratorState state) {
         jdbc.sql("""
                         UPDATE orchestrator_run
                            SET state = :state, updated_at = now()
@@ -45,7 +53,7 @@ public class OrchestratorAuditStore {
                 .update();
     }
 
-    public void recordEvent(long runId, OrchestratorState fromState,
+    private void recordEvent(long runId, OrchestratorState fromState,
                             OrchestratorEvent event, OrchestratorState toState,
                             String agentId, String status, String payloadJson) {
         jdbc.sql("""

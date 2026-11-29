@@ -13,6 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILE = PROJECT_ROOT / "deploy" / "staging.yml"
 STATE_FILE = PROJECT_ROOT / "deploy" / ".staging-state.json"
 IMAGE_PATTERN = re.compile(r"^ghcr\.io/nblfrommars/ci-sandbox:sha-[0-9a-f]{40}$")
+STAGING_HEALTH_TIMEOUT_SECONDS = 60
 
 
 def _run_docker(*args: str, timeout: int = 120) -> str:
@@ -42,13 +43,14 @@ def _write_state(state: dict[str, Any]) -> None:
 
 @mcp.tool()
 def deploy(image: str) -> dict[str, Any]:
-    """Pull và deploy một image ci-sandbox lên staging local; không hỗ trợ production."""
+    """Pull và deploy image ci-sandbox lên staging local; chỉ thành công khi container healthy."""
     _validate_staging_image(image)
     state = _read_state()
-    previous = state.get("current_image")
+    current = state.get("current_image")
+    previous = state.get("previous_image") if current == image else current
     env = os.environ.copy()
     env["CI_SANDBOX_IMAGE"] = image
-    for args in (("pull",), ("up", "-d")):
+    for args in (("pull",), ("up", "--wait", "--wait-timeout", str(STAGING_HEALTH_TIMEOUT_SECONDS))):
         command = ["docker", "compose", "-f", str(COMPOSE_FILE), *args]
         result = subprocess.run(command, cwd=PROJECT_ROOT, env=env,
                                 capture_output=True, text=True, timeout=300, check=False)
@@ -56,7 +58,8 @@ def deploy(image: str) -> dict[str, Any]:
         if result.returncode != 0:
             raise RuntimeError(f"Deploy staging failed ({result.returncode}): {output[-2000:]}")
     _write_state({"current_image": image, "previous_image": previous})
-    return {"ok": True, "environment": "staging", "image": image, "previous_image": previous}
+    return {"ok": True, "environment": "staging", "image": image, "health": "healthy",
+            "previous_image": previous}
 
 
 @mcp.tool()

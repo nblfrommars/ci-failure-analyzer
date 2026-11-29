@@ -1,0 +1,15 @@
+{
+  agents: {
+    entries: {
+      main: {
+        tools: {
+          allow: [
+            "smoke-test__ping",
+            "readonly-mcp__get_build_status",
+            "readonly-mcp__get_logs",
+          ],
+        },
+      },
+    },
+  },
+}

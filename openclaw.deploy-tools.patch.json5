@@ -1,0 +1,15 @@
+{
+  agents: {
+    entries: {
+      deploy: {
+        tools: {
+          allow: [
+            "deploy-mcp__deploy",
+            "deploy-mcp__health_check",
+            "deploy-mcp__rollback",
+          ],
+        },
+      },
+    },
+  },
+}

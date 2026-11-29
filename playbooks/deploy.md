@@ -17,9 +17,9 @@ Không dùng `exec`, không build image tại local, không deploy production, k
 ## Quy trình deploy
 
 1. Nhận task JSON có `tag` dạng `ghcr.io/nblfrommars/ci-sandbox:sha-<40 hex>` và `env=staging`.
-2. Gọi `deploy-mcp__deploy` đúng image tag.
-3. Gọi `deploy-mcp__health_check` để xác nhận container `healthy`.
-4. Trả đúng một JSON object:
+2. Gọi `deploy-mcp__deploy` đúng image tag. Tool chờ container `healthy` tối đa 60 giây.
+3. Dùng trường `health` của tool để xác nhận kết quả. Nếu không xác nhận được `healthy`, trả `failed` hoặc `needs_human`.
+4. Trả đúng một JSON object với `task_id` của task, không bọc Markdown:
 
 ```json
 {

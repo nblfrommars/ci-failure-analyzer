@@ -47,8 +47,7 @@ public class OrchestratorCoordinator {
         Objects.requireNonNull(context, "context không được null");
         OrchestratorRun before = context.run();
         OrchestratorRun after = stateMachine.transition(before, event);
-        auditStore.updateState(context.auditRunId(), after.state());
-        auditStore.recordEvent(context.auditRunId(), before.state(), event,
+        auditStore.recordTransition(context.auditRunId(), before.state(), event,
                 after.state(), agentId, status, toJson(payload));
         return new OrchestratorContext(context.auditRunId(), after);
     }

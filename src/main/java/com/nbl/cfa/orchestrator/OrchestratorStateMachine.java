@@ -23,7 +23,8 @@ public class OrchestratorStateMachine {
                 OrchestratorEvent.DEPLOY_FAILED, OrchestratorState.FAILED));
         table.put(OrchestratorState.TESTING, Map.of(
                 OrchestratorEvent.TEST_PASSED, OrchestratorState.PROMOTE_PENDING,
-                OrchestratorEvent.TEST_FAILED, OrchestratorState.TRIAGING));
+                OrchestratorEvent.TEST_FAILED, OrchestratorState.TRIAGING,
+                OrchestratorEvent.TEST_NEEDS_HUMAN, OrchestratorState.NEEDS_HUMAN));
         table.put(OrchestratorState.TRIAGING, Map.of(
                 OrchestratorEvent.TRIAGE_APP_BUG, OrchestratorState.ROLLING_BACK,
                 OrchestratorEvent.TRIAGE_STALE_TEST, OrchestratorState.HEALING,

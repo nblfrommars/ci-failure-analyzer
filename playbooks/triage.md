@@ -28,6 +28,8 @@ Không sử dụng hoặc yêu cầu:
 4. Phân loại theo quy tắc bên dưới.
 5. Kết thúc bằng đúng một JSON object, không thêm Markdown hay lời giải thích ngoài JSON.
 
+Khi Orchestrator gửi `failures` và `test_path` của staging, phân loại dựa trên bằng chứng Playwright đó. GitHub Actions có thể đã pass trong trường hợp này. Nếu task yêu cầu hợp đồng `task_id`, `status`, `output`, `summary`, đặt verdict, lý do và bằng chứng trong `output`.
+
 ## Quy tắc verdict
 
 ### `APP_BUG`

@@ -1,0 +1,29 @@
+{
+  models: {
+    mode: "merge",
+    providers: {
+      "openrouter-cloud": {
+        baseUrl: "https://openrouter.ai/api/v1",
+        api: "openai-completions",
+        models: [
+          {
+            id: "cohere/north-mini-code:free",
+            name: "North Mini Code (free)",
+          },
+          {
+            id: "openrouter/free",
+            name: "OpenRouter Free Router",
+            reasoning: false,
+            input: ["text"],
+          },
+          {
+            id: "particle-ai/particle-1:free",
+            name: "Particle-1 (free)",
+            reasoning: false,
+            input: ["text"],
+          }
+        ],
+      },
+    },
+  },
+}

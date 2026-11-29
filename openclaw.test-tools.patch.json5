@@ -1,0 +1,15 @@
+{
+  agents: {
+    entries: {
+      test: {
+        tools: {
+          allow: [
+            "testgen-mcp__write_test",
+            "testgen-mcp__run_tests",
+            "testgen-mcp__open_pr",
+          ],
+        },
+      },
+    },
+  },
+}

@@ -16,14 +16,33 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/**
- * Adapter duy nhất để Orchestrator gọi agent OpenClaw theo ID.
- * Không nhận shell command tùy ý và không gọi MCP/LLM trực tiếp.
- */
 @Component
 public class OpenClawAgentClient {
 
     private static final Pattern AGENT_ID = Pattern.compile("^[a-z0-9][a-z0-9_-]{0,63}$");
+    private static final String REPLY_CONTRACT = """
+            Return exactly one JSON object with keys task_id, status, output and summary.
+            Use the task_id from the input task. Valid status values are ok, failed and needs_human.
+            Do not use Markdown, code fences, or prose outside the JSON object.
+            """;
+    private static final String DEPLOY_REPLY_CONTRACT = """
+            Use status ok only after the staging tool confirms success and the container is healthy.
+            For a staging deploy, health=healthy returned by deploy-mcp__deploy confirms readiness.
+            If you cannot confirm health, return failed or needs_human.
+            """;
+    private static final String TEST_REPLY_CONTRACT = """
+            Use output keys passed (boolean), failures (array), and test_path (string if known).
+            Return status ok, passed=true and failures=[] only if testgen-mcp__run_tests confirms Playwright passed.
+            For a Playwright test failure, return status failed, passed=false and failures containing objects
+            with title and error. Copy only the relevant, redacted Playwright failure evidence into error.
+            For tool errors, timeouts, or missing Playwright evidence, return status needs_human with a short summary.
+            For generate_and_validate, report the result without opening a PR.
+            """;
+    private static final String TRIAGE_REPLY_CONTRACT = """
+            Classify the staging Playwright failures provided in the task input. CI may already have passed.
+            Put verdict (APP_BUG, STALE_TEST, or needs_human), reason and evidence in output.
+            Use needs_human if the supplied evidence cannot support a verdict.
+            """;
 
     private final String executable;
     private final Duration processTimeout;
@@ -47,7 +66,13 @@ public class OpenClawAgentClient {
 
         final String message;
         try {
-            message = "Orchestrator task JSON:\n" + jsonMapper.writeValueAsString(task);
+            String contract = switch (agentId) {
+                case "deploy" -> REPLY_CONTRACT + DEPLOY_REPLY_CONTRACT;
+                case "test" -> REPLY_CONTRACT + TEST_REPLY_CONTRACT;
+                case "triage" -> REPLY_CONTRACT + TRIAGE_REPLY_CONTRACT;
+                default -> "";
+            };
+            message = contract + "\nOrchestrator task JSON:\n" + jsonMapper.writeValueAsString(task);
         } catch (Exception e) {
             throw new IllegalArgumentException("Không serialize được task cho OpenClaw", e);
         }

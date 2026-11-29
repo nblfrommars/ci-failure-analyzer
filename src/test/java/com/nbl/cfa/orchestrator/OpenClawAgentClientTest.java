@@ -46,8 +46,11 @@ class OpenClawAgentClientTest {
                 @echo off
                 if not "%4"=="--message-file" exit /b 8
                 if not "%5"=="-" exit /b 9
-                findstr /C:"stdin-check" > nul
+                more > "%~dp0prompt.txt"
+                findstr /C:"stdin-check" "%~dp0prompt.txt" > nul
                 if errorlevel 1 exit /b 10
+                findstr /C:"Return exactly one JSON object" "%~dp0prompt.txt" > nul
+                if errorlevel 1 exit /b 11
                 echo diagnostic {not JSON} 1>&2
                 echo {"status":"ok","result":{"payloads":[{"text":"{\\"status\\":\\"failed\\"}"}]}}
                 """);
@@ -60,6 +63,27 @@ class OpenClawAgentClientTest {
         assertNotNull(result.payload());
         assertEquals("failed", result.payload().path("status").asText());
         assertTrue(result.rawOutput().contains("diagnostic"));
+    }
+
+    @Test
+    void sendsTestReplyContractOnStdin() throws Exception {
+        Path fakeCli = createScript("""
+                @echo off
+                more > "%~dp0prompt.txt"
+                findstr /C:"Return exactly one JSON object" "%~dp0prompt.txt" > nul
+                if errorlevel 1 exit /b 11
+                findstr /C:"testgen-mcp__run_tests confirms Playwright passed" "%~dp0prompt.txt" > nul
+                if errorlevel 1 exit /b 12
+                echo {"status":"ok","result":{"payloads":[{"text":"{\\"task_id\\":\\"run-test\\",\\"status\\":\\"ok\\",\\"output\\":{\\"passed\\":true,\\"failures\\":[]},\\"summary\\":\\"Playwright passed\\"}"}]}}
+                """);
+        OpenClawAgentClient client = new OpenClawAgentClient(fakeCli.toString(), 10, jsonMapper);
+
+        AgentInvocationResult result = client.call("test", new AgentTask("run-test", "test", Map.of()));
+
+        assertEquals(0, result.exitCode());
+        assertNotNull(result.payload());
+        assertEquals("run-test", result.payload().path("task_id").asText());
+        assertTrue(result.payload().path("output").path("passed").asBoolean());
     }
 
     @Test

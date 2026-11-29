@@ -1,0 +1,14 @@
+{
+  agents: {
+    entries: {
+      triage: {
+        tools: {
+          allow: [
+            "readonly-mcp__get_build_status",
+            "readonly-mcp__get_logs",
+          ],
+        },
+      },
+    },
+  },
+}

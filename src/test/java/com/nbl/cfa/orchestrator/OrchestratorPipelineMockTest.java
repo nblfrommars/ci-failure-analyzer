@@ -3,14 +3,18 @@ package com.nbl.cfa.orchestrator;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 class OrchestratorPipelineMockTest {
@@ -36,21 +40,26 @@ class OrchestratorPipelineMockTest {
     @Test
     void mockPassBranchEndsAtPromotionPending() {
         when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", "{}"));
-        when(agentClient.call(eq("test"), any())).thenReturn(result("passed", "{}"));
+        when(agentClient.call(eq("test"), any())).thenReturn(testReply("run-test", true));
 
         OrchestratorContext result = pipeline.run(initial(), task("deploy"), task("test"),
                 task("triage"), new AgentTask("run-rollback", "deploy", Map.of("action", "rollback")),
                 new AgentTask("run-heal", "test", Map.of("action", "heal")));
 
         assertEquals(OrchestratorState.PROMOTE_PENDING, result.run().state());
+        verify(auditStore).recordTransition(eq(7L), eq(OrchestratorState.TESTING), eq(OrchestratorEvent.TEST_PASSED),
+                eq(OrchestratorState.PROMOTE_PENDING), eq("test"), eq("ok"), any());
+        verify(agentClient, never()).call(eq("triage"), any());
     }
 
     @Test
     void mockAppBugBranchRollsBackAndStopsForHuman() {
         when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", "{}"));
-        when(agentClient.call(eq("test"), any())).thenReturn(result("failed", "{}"));
-        when(agentClient.call(eq("triage"), any())).thenReturn(result("ok",
-                "{\"verdict\":\"APP_BUG\",\"evidence\":[\"HTTP 500\"]}"));
+        when(agentClient.call(eq("test"), any())).thenReturn(testReply("run-test", false));
+        when(agentClient.call(eq("triage"), any())).thenReturn(reply("""
+                {"task_id":"run-triage","status":"ok","summary":"HTTP 500",
+                 "output":{"verdict":"APP_BUG","reason":"App request failed","evidence":["HTTP 500"]}}
+                """));
         when(agentClient.call(eq("deploy"), any())).thenReturn(
                 result("ok", "{}"), result("ok", "{}"));
 
@@ -59,22 +68,72 @@ class OrchestratorPipelineMockTest {
                 new AgentTask("run-heal", "test", Map.of("action", "heal")));
 
         assertEquals(OrchestratorState.NEEDS_HUMAN, result.run().state());
-        verify(agentClient).call(eq("triage"), any(AgentTask.class));
+        verify(agentClient).call("triage", new AgentTask("run-triage", "triage", Map.of(
+                "mock", true, "test_path", "counter.spec.ts", "failures",
+                jsonMapper.readTree("[{\"title\":\"counter\",\"error\":\"HTTP 500\"}]"))));
     }
 
     @Test
     void mockStaleTestBranchHealsAndReturnsToTesting() {
         when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", "{}"));
         when(agentClient.call(eq("test"), any())).thenReturn(
-                result("failed", "{}"), result("ok", "{}"));
-        when(agentClient.call(eq("triage"), any())).thenReturn(result("ok",
-                "{\"verdict\":\"STALE_TEST\",\"evidence\":[\"text changed\"]}"));
+                testReply("run-test", false), result("ok", "{}"));
+        when(agentClient.call(eq("triage"), any())).thenReturn(reply("""
+                {"verdict":"STALE_TEST","reason":"Locator changed","evidence":["text changed"]}
+                """));
 
         OrchestratorContext result = pipeline.run(initial(), task("deploy"), task("test"),
                 task("triage"), new AgentTask("run-rollback", "deploy", Map.of("action", "rollback")),
                 new AgentTask("heal", "test", Map.of("action", "heal", "heal_round", 1)));
 
         assertEquals(OrchestratorState.TESTING, result.run().state());
+    }
+
+    @Test
+    void testContractErrorStopsWithoutTriage() {
+        when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", "{}"));
+        when(agentClient.call(eq("test"), any())).thenReturn(testReply("wrong-task", true));
+
+        assertEquals(OrchestratorState.NEEDS_HUMAN, run().run().state());
+        verify(auditStore).recordTransition(7L, OrchestratorState.TESTING, OrchestratorEvent.TEST_NEEDS_HUMAN,
+                OrchestratorState.NEEDS_HUMAN, "test", "invalid_reply", "{}");
+        verify(agentClient, never()).call(eq("triage"), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"cli_error", "cli_exit_1", "timeout", "invalid_reply"})
+    void triageFailuresArePersisted(String failure) {
+        when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", "{}"));
+        when(agentClient.call(eq("test"), any())).thenReturn(testReply("run-test", false));
+        when(agentClient.call(eq("triage"), any())).thenAnswer(call -> switch (failure) {
+            case "cli_error" -> throw new IllegalStateException("Cannot start CLI");
+            case "cli_exit_1" -> new AgentInvocationResult("triage", false, 1, null, "Provider failed");
+            case "timeout" -> new AgentInvocationResult("triage", true, -1, null, "");
+            default -> reply("{\"verdict\":\"unknown\"}");
+        });
+
+        assertEquals(OrchestratorState.NEEDS_HUMAN, run().run().state());
+        verify(auditStore).recordTransition(7L, OrchestratorState.TRIAGING, OrchestratorEvent.TRIAGE_NEEDS_HUMAN,
+                OrchestratorState.NEEDS_HUMAN, "triage", failure, "{}");
+    }
+
+    private OrchestratorContext run() {
+        return pipeline.run(initial(), task("deploy"), task("test"), task("triage"),
+                new AgentTask("run-rollback", "deploy", Map.of("action", "rollback")),
+                new AgentTask("run-heal", "test", Map.of("action", "heal")));
+    }
+
+    private AgentInvocationResult testReply(String taskId, boolean passed) {
+        String failures = passed ? "[]" : "[{\"title\":\"counter\",\"error\":\"HTTP 500\"}]";
+        JsonNode payload = jsonMapper.readTree("""
+                {"task_id":"%s","status":"%s","summary":"Playwright result",
+                 "output":{"passed":%s,"failures":%s,"test_path":"counter.spec.ts"}}
+                """.formatted(taskId, passed ? "ok" : "failed", passed, failures));
+        return new AgentInvocationResult("test", false, 0, payload, "");
+    }
+
+    private AgentInvocationResult reply(String payload) {
+        return new AgentInvocationResult("triage", false, 0, jsonMapper.readTree(payload), "");
     }
 
     private OrchestratorContext initial() {
