@@ -39,7 +39,8 @@ public class TestPrController {
         }
         RepoConfig repo = request == null ? null : repoRegistry.find(request.repoFullName()).orElse(null);
         if (request == null || repo == null || !repo.enabled() || !repo.features().test()
-                || request.installationId() == null || !BRANCH.matcher(request.branch()).matches()
+                || request.installationId() == null || request.branch() == null || !BRANCH.matcher(request.branch()).matches()
+                || request.branch().startsWith("ai/tests-heal-")
                 || request.baseBranch() == null || request.baseBranch().isBlank()) {
             return ResponseEntity.badRequest().body(new ErrorResponse("repo, installation hoặc branch không hợp lệ"));
         }

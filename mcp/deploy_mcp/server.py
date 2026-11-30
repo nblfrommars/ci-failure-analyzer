@@ -58,8 +58,13 @@ def deploy(image: str) -> dict[str, Any]:
         if result.returncode != 0:
             raise RuntimeError(f"Deploy staging failed ({result.returncode}): {output[-2000:]}")
     _write_state({"current_image": image, "previous_image": previous})
+    published = _run_docker("port", "ci-sandbox", "80").splitlines()
+    ports = {address.rsplit(":", 1)[-1] for address in published}
+    if len(ports) != 1 or not next(iter(ports)).isdigit():
+        raise RuntimeError("Could not determine the published staging port")
+    port = ports.pop()
     return {"ok": True, "environment": "staging", "image": image, "health": "healthy",
-            "previous_image": previous}
+            "url": f"http://127.0.0.1:{port}", "previous_image": previous}
 
 
 @mcp.tool()

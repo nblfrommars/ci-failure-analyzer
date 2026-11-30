@@ -23,11 +23,13 @@ public class OrchestratorStateMachine {
                 OrchestratorEvent.DEPLOY_FAILED, OrchestratorState.FAILED));
         table.put(OrchestratorState.TESTING, Map.of(
                 OrchestratorEvent.TEST_PASSED, OrchestratorState.PROMOTE_PENDING,
+                OrchestratorEvent.HEALED_TEST_PASSED, OrchestratorState.TEST_PR_OPENING,
                 OrchestratorEvent.TEST_FAILED, OrchestratorState.TRIAGING,
                 OrchestratorEvent.TEST_NEEDS_HUMAN, OrchestratorState.NEEDS_HUMAN));
         table.put(OrchestratorState.TRIAGING, Map.of(
                 OrchestratorEvent.TRIAGE_APP_BUG, OrchestratorState.ROLLING_BACK,
                 OrchestratorEvent.TRIAGE_STALE_TEST, OrchestratorState.HEALING,
+                OrchestratorEvent.HEAL_LIMIT_REACHED, OrchestratorState.NEEDS_HUMAN,
                 OrchestratorEvent.TRIAGE_NEEDS_HUMAN, OrchestratorState.NEEDS_HUMAN));
         table.put(OrchestratorState.ROLLING_BACK, Map.of(
                 OrchestratorEvent.ROLLBACK_SUCCEEDED, OrchestratorState.NEEDS_HUMAN,
@@ -35,6 +37,9 @@ public class OrchestratorStateMachine {
         table.put(OrchestratorState.HEALING, Map.of(
                 OrchestratorEvent.HEAL_SUCCEEDED, OrchestratorState.TESTING,
                 OrchestratorEvent.HEAL_FAILED, OrchestratorState.NEEDS_HUMAN));
+        table.put(OrchestratorState.TEST_PR_OPENING, Map.of(
+                OrchestratorEvent.TEST_PR_OPENED, OrchestratorState.TEST_PR_PENDING,
+                OrchestratorEvent.TEST_PR_FAILED, OrchestratorState.NEEDS_HUMAN));
         table.put(OrchestratorState.PROMOTE_PENDING, Map.of(
                 OrchestratorEvent.PROMOTION_APPROVED, OrchestratorState.PROMOTE_APPROVED,
                 OrchestratorEvent.PROMOTION_REJECTED, OrchestratorState.NEEDS_HUMAN,

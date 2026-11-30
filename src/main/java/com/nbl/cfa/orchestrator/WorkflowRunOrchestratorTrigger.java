@@ -102,15 +102,17 @@ public class WorkflowRunOrchestratorTrigger {
             store.recordGateCheck(imageRun.pipelineRunId(), "GENERATED_TESTS_ONLY");
             return;
         }
-        startPipeline(repo, sha, imageRun, TestChangeContext.from(files, appDirectory, generated));
+        startPipeline(repo, sha, imageRun, push.installationId(), TestChangeContext.from(files, appDirectory, generated));
     }
 
-    private void startPipeline(RepoConfig repo, String sha, PipelineStore.ImageRun imageRun, TestChangeContext changes) {
+    private void startPipeline(RepoConfig repo, String sha, PipelineStore.ImageRun imageRun, long installationId,
+                               TestChangeContext changes) {
         String taskId = "run-" + imageRun.runId() + "-" + imageRun.attempt();
         String image = repo.deploy().imageRepository() + ":sha-" + sha;
         AgentTask task = new AgentTask(taskId, "deploy", Map.of(
                 "tag", image,
                 "env", "staging",
+                "staging_url", repo.deploy().stagingUrl(),
                 "repo_full_name", repo.repoFullName(),
                 "github_run_id", imageRun.runId(),
                 "run_attempt", imageRun.attempt()));
@@ -127,6 +129,7 @@ public class WorkflowRunOrchestratorTrigger {
                 "head_sha", sha,
                 "changed_files", changes.changedFiles(),
                 "diff_summary", changes.diffSummary(),
+                "existing_tests", TestInventory.list(repo.test()),
                 "github_run_id", imageRun.runId(),
                 "run_attempt", imageRun.attempt()));
         AgentTask triageTask = new AgentTask(taskId + "-triage", "triage", Map.of(
@@ -137,7 +140,8 @@ public class WorkflowRunOrchestratorTrigger {
                 "action", "rollback", "env", "staging", "repo_full_name", repo.repoFullName()));
         AgentTask healTask = new AgentTask(taskId + "-heal", "test", Map.of(
                 "action", "heal", "heal_round", 1, "max_heal_rounds", 3,
-                "repo_full_name", repo.repoFullName()));
+                "repo_full_name", repo.repoFullName(), "installation_id", installationId,
+                "github_run_id", imageRun.runId()));
 
         pipeline.run(context.orElseThrow(), task, testTask, triageTask, rollbackTask, healTask);
     }

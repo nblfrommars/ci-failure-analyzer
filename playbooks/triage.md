@@ -28,7 +28,7 @@ Không sử dụng hoặc yêu cầu:
 4. Phân loại theo quy tắc bên dưới.
 5. Kết thúc bằng đúng một JSON object, không thêm Markdown hay lời giải thích ngoài JSON.
 
-Khi Orchestrator gửi `failures` và `test_path` của staging, phân loại dựa trên bằng chứng Playwright đó. GitHub Actions có thể đã pass trong trường hợp này. Nếu task yêu cầu hợp đồng `task_id`, `status`, `output`, `summary`, đặt verdict, lý do và bằng chứng trong `output`.
+Khi Orchestrator gửi bằng chứng Playwright của staging, đọc `head_sha`, tên test và lỗi trong `failures`, `test_path` và `output_tail` nếu có. `artifact_ref` là mã tham chiếu cục bộ. GitHub Actions có thể đã pass trong trường hợp này. Với task Orchestrator, sao chép `taskId` sang `task_id`, dùng `status: "ok"` khi đã hoàn tất phân loại và đặt `verdict`, `reason`, `evidence` trong `output`. Verdict `needs_human` vẫn là một kết quả phân loại hợp lệ.
 
 ## Quy tắc verdict
 

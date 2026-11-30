@@ -168,7 +168,7 @@ GitHub Actions: Playwright + build/push image GHCR theo SHA
 | **OpenClaw**             | Agent runtime và gateway, mỗi agent có workspace, session, model và playbook riêng | Là nơi chạy LLM |
 | **Orchestrator**         | Nhận webhook, giao việc, validate JSON, xin duyệt người dùng                                                    | Không           |
 | **Deploy Agent**         | Deploy staging, health check, rollback                                                                          | Có (model nhỏ)  |
-| **Test Agent**           | Lập kế hoạch, khám phá UI, sinh/heal test, mở PR                                                                | Có              |
+| **Test Agent** | Lập kế hoạch, khám phá UI, sinh test và đề xuất sửa locator | Có |
 | **Triage Agent**         | Đọc log/kết quả, phân loại `APP_BUG` / `STALE_TEST` / `needs_human`, viết báo cáo                               | Có              |
 | **Analyzer Agent**       | Đọc log CI/deploy và trả loại lỗi, tóm tắt, bằng chứng | Có |
 | **Fix Agent**            | Tùy chọn theo repo, đề xuất bản sửa trên `ai/fix-*` và mở/cập nhật PR | Có |
@@ -185,7 +185,7 @@ Quyền được **ép ở cấp cấu hình** (mỗi agent chỉ được nối
 | Agent  | MCP server                       | Tool                                                                                          |
 | ------ | -------------------------------- | --------------------------------------------------------------------------------------------- |
 | Deploy | `deploy-mcp`                     | `deploy` (chỉ `staging`), `health_check`, `rollback`                                          |
-| Test   | `playwright-mcp` + `testgen-mcp` | `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_close`, `write_test` (chỉ ghi vào `e2e/tests/ai-generated/*.ts`), `run_tests`, `open_pr` |
+| Test | `playwright-mcp` + `testgen-mcp` | `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_close`, `write_test` trong `e2e/tests/ai-generated/`, `run_tests` với spec trong `tests/` hoặc `e2e/tests/` |
 | Triage | `readonly-mcp`                   | `get_build_status`, `get_logs` (chỉ đọc)                                                      |
 | Analyzer | `readonly-mcp` | Đọc trạng thái, log CI và bằng chứng deploy đã lọc trong phạm vi repo/run |
 | Fix | Công cụ sửa code giới hạn theo repo, cần triển khai | Đọc ngữ cảnh, ghi file allowlist trong branch `ai/fix-*`, mở/cập nhật PR |
@@ -293,7 +293,7 @@ Output của Triage: `{"verdict": "APP_BUG|STALE_TEST|needs_human", "reason": ".
 ### 5.3 STALE_TEST và duyệt production
 
 - Orchestrator giữ vòng `test → triage → heal → test` trên đúng image staging. Mỗi lần heal chỉ sửa file trong `ai-generated/` và giữ mục đích kiểm thử. Chỉ heal tiếp khi verdict vẫn là `STALE_TEST`. Tối đa 3 lần heal cho cùng lượt xử lý. Nếu verdict đổi, theo nhánh mới. Nếu hết vòng mà test vẫn lỗi thời, ghi audit, báo Telegram và chuyển `NEEDS_HUMAN`.
-- Khi bản sửa chạy pass, Test Agent push qua tool giới hạn lên `ai/tests-*`, mở hoặc cập nhật PR và để GitHub Actions kiểm tra. Người review duyệt và merge PR. Kết quả heal và yêu cầu duyệt production được ghi theo từng bước. Production chỉ được promote sau phê duyệt Telegram gắn với đúng image/SHA đã xác minh.
+- Sau khi CFA chạy Playwright độc lập trên đúng image SHA và xác nhận pass, CFA push đúng spec đã kiểm thử lên `ai/tests-heal-*`, mở hoặc cập nhật PR và chờ người duyệt. Audit ghi từng vòng heal và yêu cầu duyệt production trong các luồng tương ứng.
 - Cổng Telegram hiện tắt mặc định và giới hạn ở repo demo được cấu hình. CFA tạo yêu cầu chỉ khi Playwright pass và Deploy báo healthy cho đúng image GHCR được yêu cầu. Mỗi yêu cầu lưu repo, run, image, chat ID, Telegram user ID của reviewer và hạn duyệt. Chỉ reviewer đúng ID trong đúng chat được ghi quyết định một lần. Approve chuyển sang PROMOTE_APPROVED. Reject hoặc hết hạn chuyển NEEDS_HUMAN. Triển khai production là bước riêng sau phê duyệt.
 
 ### 5.4 Fix Agent theo repo [ĐÃ CHỐT]

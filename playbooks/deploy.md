@@ -25,7 +25,7 @@ Không dùng `exec`, không build image tại local, không deploy production, k
 {
   "task_id": "run-142",
   "status": "ok|failed|needs_human",
-  "output": {"url": "http://127.0.0.1:5173", "health": "healthy"},
+  "output": {"image": "<image từ tool>", "url": "<url từ tool>", "health": "healthy"},
   "summary": "Staging đã sẵn sàng"
 }
 ```

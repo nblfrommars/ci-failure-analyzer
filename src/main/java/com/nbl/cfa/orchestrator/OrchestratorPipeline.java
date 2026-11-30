@@ -1,9 +1,12 @@
 package com.nbl.cfa.orchestrator;
 
+import com.nbl.cfa.worker.LogCleaner;
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -13,14 +16,23 @@ import tools.jackson.databind.node.ObjectNode;
 public class OrchestratorPipeline {
 
     private static final Set<String> TRIAGE_VERDICTS = Set.of("APP_BUG", "STALE_TEST", "needs_human");
+    private static final int MAX_HEAL_ROUNDS = 3;
+    private static final Pattern PRIVATE_LOG_LINE = Pattern.compile(
+            "(?im)^.*(?:authorization|cookie|password|passwd|secret|api[-_ ]?key|token|private[-_ ]?key)"
+            + "\\s*[\"']?\\s*[:=].*$");
+    private static final Pattern CREDENTIAL = Pattern.compile(
+            "(?i)(?:gh[pousr]_|github_pat_|sk-|AIza|AKIA)[a-z0-9_-]{12,}|[0-9]{7,12}:[a-z0-9_-]{30,}"
+            + "|https?://[^/\\s@]+:[^/\\s@]+@");
 
     private final OrchestratorCoordinator coordinator;
+    private final StaleTestSupport staleTests;
 
-    public OrchestratorPipeline(OrchestratorCoordinator coordinator) {
+    public OrchestratorPipeline(OrchestratorCoordinator coordinator, StaleTestSupport staleTests) {
         this.coordinator = coordinator;
+        this.staleTests = staleTests;
     }
 
-    public OrchestratorContext run(OrchestratorContext context,
+    public synchronized OrchestratorContext run(OrchestratorContext context,
                                    AgentTask deployTask,
                                    AgentTask testTask,
                                    AgentTask triageTask,
@@ -41,6 +53,18 @@ public class OrchestratorPipeline {
             return coordinator.transition(context, OrchestratorEvent.TEST_NEEDS_HUMAN,
                     "test", "staging_sha_unverified", null);
         }
+        Object expectedUrl = deployTask.input() == null ? null : deployTask.input().get("staging_url");
+        if (expectedUrl != null) {
+            JsonNode deployment = deployStep.result().payload().path("output");
+            if (!expectedUrl.equals(deployment.path("url").asText(""))) {
+                return coordinator.transition(context, OrchestratorEvent.TEST_NEEDS_HUMAN,
+                        "test", "staging_url_unverified", null);
+            }
+            Map<String, Object> input = new HashMap<>(testTask.input());
+            input.put("staging_url", deployment.path("url").asText());
+            input.put("staging_health", deployment.path("health").asText());
+            testTask = new AgentTask(testTask.taskId(), testTask.task(), input);
+        }
 
         AgentInvocationResult test;
         try {
@@ -59,6 +83,10 @@ public class OrchestratorPipeline {
         if (!validEnvelope(reply, testTask) || !output.path("passed").isBoolean() || !failures.isArray()) {
             return coordinator.transition(context, OrchestratorEvent.TEST_NEEDS_HUMAN, "test", "invalid_reply", null);
         }
+        if (expectedUrl != null && !expectedUrl.equals(output.path("staging_url").asText(""))) {
+            return coordinator.transition(context, OrchestratorEvent.TEST_NEEDS_HUMAN,
+                    "test", "test_staging_url_unverified", null);
+        }
         if ("ok".equals(status) && output.path("passed").asBoolean() && failures.isEmpty()) {
             ObjectNode tested = ((ObjectNode) reply).deepCopy();
             tested.remove("tested_image");
@@ -71,14 +99,61 @@ public class OrchestratorPipeline {
             return coordinator.transition(context, OrchestratorEvent.TEST_NEEDS_HUMAN, "test", "invalid_reply", null);
         }
 
-        context = coordinator.transition(context, OrchestratorEvent.TEST_FAILED, "test", "failed", reply);
-        Map<String, Object> triageInput = new HashMap<>(triageTask.input());
-        triageInput.put("failures", failures);
-        if (hasText(output.path("test_path"))) {
-            triageInput.put("test_path", output.path("test_path").asText());
+        ObjectNode evidence = failureEvidence((ObjectNode) reply, output, failures);
+        context = coordinator.transition(context, OrchestratorEvent.TEST_FAILED, "test", "failed", evidence);
+        return triageAndHeal(context, triageTask, rollbackTask, healTask, evidence, headSha, testedImage, expectedUrl);
+    }
+
+    private AgentTask triageTask(AgentTask template, ObjectNode evidence, Object headSha, int round) {
+        Map<String, Object> triageInput = new HashMap<>(template.input());
+        if (headSha != null) {
+            triageInput.put("head_sha", headSha);
         }
-        AgentTask triageWithEvidence = new AgentTask(triageTask.taskId(), triageTask.task(), triageInput);
-        return triage(context, triageWithEvidence, rollbackTask, healTask);
+        evidence.path("output").properties().forEach(entry -> {
+            if (!entry.getKey().equals("passed")) {
+                JsonNode value = entry.getValue();
+                triageInput.put(entry.getKey(), value.isTextual() ? value.asText() : value);
+            }
+        });
+        if (round > 0) {
+            triageInput.put("heal_round", round);
+        }
+        return new AgentTask(template.taskId() + (round == 0 ? "" : "-" + round), template.task(), triageInput);
+    }
+
+    private ObjectNode failureEvidence(ObjectNode reply, JsonNode output, JsonNode failures) {
+        ObjectNode envelope = reply.objectNode();
+        envelope.put("task_id", reply.path("task_id").asText());
+        envelope.put("status", "failed");
+        envelope.put("summary", "Playwright test failed");
+        ObjectNode evidence = envelope.putObject("output");
+        evidence.put("passed", false);
+        var sanitized = evidence.putArray("failures");
+        for (int index = 0; index < Math.min(8, failures.size()); index++) {
+            JsonNode failure = failures.get(index);
+            sanitized.addObject()
+                    .put("title", cleanEvidence(failure.path("title").asText(), 160))
+                    .put("error", cleanEvidence(failure.path("error").asText(), 800));
+        }
+        String path = output.path("test_path").asText("");
+        if (TestChangeContext.safePath(path) && !path.startsWith("/") && !path.contains("..")) {
+            evidence.put("test_path", path);
+        }
+        if (hasText(output.path("output_tail"))) {
+            evidence.put("output_tail", cleanEvidence(output.path("output_tail").asText(), 800));
+        }
+        String artifact = output.path("artifact_ref").asText("");
+        if (artifact.matches("ci-failure-testgen-[a-z0-9_]{8}")) {
+            evidence.put("artifact_ref", artifact);
+        }
+        return envelope;
+    }
+
+    private String cleanEvidence(String text, int limit) {
+        String cleaned = LogCleaner.normalize(text).replace('\r', '\n');
+        cleaned = PRIVATE_LOG_LINE.matcher(cleaned).replaceAll("[redacted]");
+        cleaned = CREDENTIAL.matcher(cleaned).replaceAll("[redacted]");
+        return LogCleaner.truncateTail(cleaned, limit);
     }
 
     private String verifiedImage(AgentTask task, JsonNode payload) {
@@ -92,17 +167,136 @@ public class OrchestratorPipeline {
         return null;
     }
 
-    private OrchestratorContext triage(OrchestratorContext context, AgentTask task,
-                                      AgentTask rollbackTask, AgentTask healTask) {
+    private OrchestratorContext triageAndHeal(OrchestratorContext context, AgentTask triageTemplate,
+                                             AgentTask rollbackTask, AgentTask healTemplate, ObjectNode evidence,
+                                             Object headSha, String image, Object stagingUrl) {
+        StaleTestSupport.Spec spec = null;
+        String candidate = null;
+        for (int round = 0; ; round++) {
+            TriageResult triage = classify(triageTask(triageTemplate, evidence, headSha, round));
+            if (triage.error() != null) {
+                return coordinator.transition(context, OrchestratorEvent.TRIAGE_NEEDS_HUMAN,
+                        "triage", triage.error(), null);
+            }
+            JsonNode verdict = triage.verdict();
+            if (!"STALE_TEST".equals(verdict.path("verdict").asText())) {
+                return coordinator.routeTriage(context, verdict, rollbackTask, healTemplate).context();
+            }
+            ObjectNode audit = evidence.objectNode().put("heal_round", Math.min(round + 1, MAX_HEAL_ROUNDS))
+                    .put("max_heal_rounds", MAX_HEAL_ROUNDS);
+            audit.set("triage", verdict);
+            if (round == MAX_HEAL_ROUNDS) {
+                return coordinator.transition(context, OrchestratorEvent.HEAL_LIMIT_REACHED,
+                        "triage", "heal_limit_reached", audit);
+            }
+            context = coordinator.transition(context, OrchestratorEvent.TRIAGE_STALE_TEST, "triage", "ok", audit);
+            JsonNode checked;
+            String status;
+            String sha;
+            try {
+                if (!(headSha instanceof String head) || !(stagingUrl instanceof String url) || image == null) {
+                    throw new IOException("missing_verified_staging");
+                }
+                sha = head;
+                if (spec == null) {
+                    spec = staleTests.load(healTemplate.input(), evidence.path("output").path("test_path").asText(""));
+                    candidate = spec.content();
+                }
+                candidate = proposeSelector(healTemplate, evidence, verdict, spec.path(), candidate, sha, url, round + 1);
+                checked = staleTests.validate(spec, candidate, image, url);
+                status = checked.path("status").asText("");
+                if (!image.equals(checked.path("tested_image").asText())
+                        || !url.equals(checked.path("staging_url").asText())
+                        || !Set.of("passed", "failed").contains(status)) {
+                    throw new IOException("heal_validation_inconclusive");
+                }
+            } catch (IOException | RuntimeException e) {
+                return coordinator.transition(context, OrchestratorEvent.HEAL_FAILED, "test", "heal_unavailable", audit);
+            }
+            audit.put("test_path", spec.path()).put("tested_image", image);
+            context = coordinator.transition(context, OrchestratorEvent.HEAL_SUCCEEDED, "test", "validated", audit);
+            if ("passed".equals(status)) {
+                context = coordinator.transition(context, OrchestratorEvent.HEALED_TEST_PASSED, "test", "ok", audit);
+                return publishHealed(context, spec, candidate, sha, audit);
+            }
+            evidence = validationEvidence(evidence, checked, spec.path(), round + 1);
+            context = coordinator.transition(context, OrchestratorEvent.TEST_FAILED, "test", "failed", evidence);
+        }
+    }
+
+    private String proposeSelector(AgentTask template, ObjectNode failure, JsonNode verdict, String testPath,
+                                   String source, String sha, String url, int round) throws IOException {
+        var selectors = staleTests.selectors(source);
+        if (selectors.isEmpty()) {
+            throw new IOException("no_supported_locators");
+        }
+        Map<String, Object> input = Map.of("action", "propose_selector_heal", "head_sha", sha, "staging_url", url,
+                "test_path", testPath, "heal_round", round, "max_heal_rounds", MAX_HEAL_ROUNDS,
+                "selectors", selectors, "failure", failure.path("output"), "triage", verdict);
+        AgentTask task = new AgentTask(template.taskId() + "-" + round, "test", input);
+        AgentInvocationResult result = coordinator.runAgent(task);
+        JsonNode reply = result.payload();
+        if (invocationError(result) != null || !validEnvelope(reply, task) || !"ok".equals(reply.path("status").asText())) {
+            throw new IOException("invalid_heal_reply");
+        }
+        JsonNode output = reply.path("output");
+        String oldLocator = output.path("old_locator").asText("");
+        if (!selectors.contains(oldLocator)) {
+            throw new IOException("unknown_locator");
+        }
+        return staleTests.apply(source, oldLocator, output.path("new_locator").asText(""));
+    }
+
+    private ObjectNode validationEvidence(ObjectNode previous, JsonNode checked, String testPath, int round) {
+        ObjectNode envelope = previous.deepCopy();
+        ObjectNode output = envelope.putObject("output");
+        output.put("passed", false).put("test_path", testPath);
+        String tail = checked.path("output").asText("");
+        String checkedPath = checked.path("test_path").asText("");
+        String file = checkedPath.substring(checkedPath.lastIndexOf('/') + 1);
+        if (!file.isEmpty()) {
+            tail = tail.replace(file, testPath.substring(testPath.lastIndexOf('/') + 1));
+        }
+        String cleaned = cleanEvidence(tail, 800);
+        output.put("output_tail", cleaned);
+        var failures = output.putArray("failures");
+        checked.path("failed_titles").forEach(title -> failures.addObject()
+                .put("title", cleanEvidence(title.asText(), 160)).put("error", cleaned));
+        if (failures.isEmpty()) {
+            failures.addObject().put("title", testPath).put("error", cleaned);
+        }
+        String artifact = checked.path("artifact_ref").asText("");
+        if (artifact.matches("ci-failure-testgen-[a-z0-9_]{8}")) {
+            output.put("artifact_ref", artifact);
+        }
+        envelope.put("heal_round", round);
+        return envelope;
+    }
+
+    private OrchestratorContext publishHealed(OrchestratorContext context, StaleTestSupport.Spec spec,
+                                              String candidate, String sha, ObjectNode audit) {
+        try {
+            var pr = staleTests.publish(spec, candidate, sha);
+            if (pr.url() == null || !pr.url().startsWith("https://github.com/" + spec.repo().repoFullName() + "/pull/")) {
+                throw new IllegalStateException("Unexpected pull request URL");
+            }
+            audit.put("pr_url", pr.url()).put("branch", pr.branch());
+        } catch (RuntimeException e) {
+            return coordinator.transition(context, OrchestratorEvent.TEST_PR_FAILED, null, "publish_failed", audit);
+        }
+        return coordinator.transition(context, OrchestratorEvent.TEST_PR_OPENED, null, "ok", audit);
+    }
+
+    private TriageResult classify(AgentTask task) {
         AgentInvocationResult result;
         try {
             result = coordinator.runAgent(task);
         } catch (IllegalStateException e) {
-            return coordinator.transition(context, OrchestratorEvent.TRIAGE_NEEDS_HUMAN, "triage", "cli_error", null);
+            return new TriageResult(null, "cli_error");
         }
         String error = invocationError(result);
         if (error != null) {
-            return coordinator.transition(context, OrchestratorEvent.TRIAGE_NEEDS_HUMAN, "triage", error, null);
+            return new TriageResult(null, error);
         }
         JsonNode reply = result.payload();
         // The existing Triage playbook also supports a standalone verdict object.
@@ -113,11 +307,12 @@ public class OrchestratorPipeline {
                 || !TRIAGE_VERDICTS.contains(verdict.path("verdict").asText(""))
                 || !hasText(verdict.path("reason")) || !verdict.path("evidence").isArray()
                 || (!"needs_human".equals(verdict.path("verdict").asText()) && verdict.path("evidence").isEmpty())) {
-            return coordinator.transition(context, OrchestratorEvent.TRIAGE_NEEDS_HUMAN,
-                    "triage", "invalid_reply", null);
+            return new TriageResult(null, "invalid_reply");
         }
-        return coordinator.routeTriage(context, verdict, rollbackTask, healTask).context();
+        return new TriageResult(verdict, null);
     }
+
+    private record TriageResult(JsonNode verdict, String error) {}
 
     private String invocationError(AgentInvocationResult result) {
         if (result.timedOut()) {

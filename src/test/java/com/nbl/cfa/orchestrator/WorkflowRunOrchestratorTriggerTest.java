@@ -12,12 +12,17 @@ import static org.mockito.Mockito.when;
 import com.nbl.cfa.webhook.WorkflowRunMessage;
 import com.nbl.cfa.github.GitHubApiClient;
 import com.nbl.cfa.persistence.PipelineStore;
+import com.nbl.cfa.repo.RepoConfig;
 import com.nbl.cfa.repo.RepoRegistry;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Optional;
 import java.util.List;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import tools.jackson.databind.json.JsonMapper;
@@ -55,6 +60,19 @@ class WorkflowRunOrchestratorTriggerTest {
     }
 
     @Test
+    void inventoryListsManualAndGeneratedSpecsWithoutExposingSensitiveNames(@TempDir Path checkout)
+            throws IOException {
+        Path app = Files.createDirectories(checkout.resolve("app"));
+        Files.createFile(Files.createDirectories(app.resolve("tests")).resolve("counter.spec.ts"));
+        Files.createFile(Files.createDirectories(app.resolve("e2e/tests/ai-generated")).resolve("reset.spec.ts"));
+        Files.createFile(app.resolve("tests/helper.ts"));
+        Files.createFile(app.resolve("tests/password-reset.spec.ts"));
+
+        assertEquals(List.of("e2e/tests/ai-generated/reset.spec.ts", "tests/counter.spec.ts"),
+                TestInventory.list(new RepoConfig.Test(checkout, "app", "e2e/tests/ai-generated", "main")));
+    }
+
+    @Test
     void successfulDemoRunStartsDeployAndUsesCommitShaImage() {
         WorkflowRunMessage message = message(REPO, "success", SHA, "main", ".github/workflows/playwright.yml", "push");
         when(store.findDeployableImageRun(REPO, "main", SHA,
@@ -75,11 +93,12 @@ class WorkflowRunOrchestratorTriggerTest {
                 any(AgentTask.class), any(AgentTask.class), any(AgentTask.class));
         assertEquals(new AgentTask("run-456-2", "deploy", java.util.Map.of(
                 "tag", "ghcr.io/nblfrommars/ci-sandbox:sha-" + SHA,
-                "env", "staging", "repo_full_name", REPO,
+                "env", "staging", "staging_url", "http://127.0.0.1:5173", "repo_full_name", REPO,
                 "github_run_id", 456L, "run_attempt", 2)), deployTask.getValue());
         var testInput = testTask.getValue().input();
         assertEquals(SHA, testInput.get("head_sha"));
         assertEquals(List.of("app/src/App.tsx"), testInput.get("changed_files"));
+        assertTrue(testInput.get("existing_tests") instanceof List<?>);
         String summary = testInput.get("diff_summary").toString();
         assertTrue(summary.contains("renamed app/src/Counter.tsx -> app/src/App.tsx (+11/-2)"));
         assertFalse(summary.contains(".env.local"));

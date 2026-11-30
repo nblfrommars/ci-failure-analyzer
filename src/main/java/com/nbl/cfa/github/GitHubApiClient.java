@@ -128,15 +128,118 @@ public class GitHubApiClient {
         return pr.htmlUrl();
     }
 
+    public TestPullRequest publishHealedTest(long installationId, String repo, String base, String branch,
+                                             String expectedSha, String filePath, String original, String content) {
+        if (!branch.matches("ai/tests-heal-[0-9]+") || !expectedSha.matches("[0-9a-f]{40}")) {
+            throw new IllegalArgumentException("Invalid heal branch or commit");
+        }
+        if (!expectedSha.equals(getRefSha(installationId, repo, base))) {
+            throw new IllegalStateException("Base branch moved after staging validation");
+        }
+        String branchSha = findRefSha(installationId, repo, branch);
+        String repoUrl = API + "/repos/" + repo;
+        String fileUrl = repoUrl + "/contents/" + filePath;
+        verifyOriginalTest(installationId, fileUrl, expectedSha, original);
+        String owner = repo.substring(0, repo.indexOf('/'));
+        String query = repoUrl + "/pulls?state=all&head=" + queryValue(owner + ":" + branch)
+                + "&base=" + queryValue(base);
+        HttpResponse<String> matches = send(authorized(query, installationId));
+        if (matches.statusCode() != 200) {
+            throw new IllegalStateException("Cannot verify whether the heal PR already exists");
+        }
+        JsonNode pullRequests = jsonMapper.readTree(matches.body());
+        if (!pullRequests.isArray() || pullRequests.size() > 1
+                || (!pullRequests.isEmpty() && !"open".equals(pullRequests.get(0).path("state").asText()))) {
+            throw new IllegalStateException("Heal PR is ambiguous or already closed");
+        }
+        if (branchSha == null) {
+            createBranch(installationId, repo, branch, expectedSha);
+        } else if (!branchSha.equals(expectedSha)) {
+            List<ChangedFile> changes = compareFiles(installationId, repo, expectedSha, branchSha);
+            if (changes.size() != 1 || !filePath.equals(changes.getFirst().path())
+                    || !changes.getFirst().previousPath().isEmpty()) {
+                throw new IllegalStateException("Existing heal branch contains unrelated changes");
+            }
+        }
+
+        HttpResponse<String> current = send(authorized(fileUrl + "?ref=" + queryValue(branch), installationId));
+        String encoded = Base64.getEncoder().encodeToString(content.replace("\r\n", "\n").getBytes(StandardCharsets.UTF_8));
+        var payload = jsonMapper.createObjectNode().put("message", "heal stale playwright selector")
+                .put("branch", branch).put("content", encoded);
+        boolean changed = true;
+        if (current.statusCode() == 200) {
+            JsonNode file = jsonMapper.readTree(current.body());
+            String sha = file.path("sha").asText("");
+            if (!"file".equals(file.path("type").asText()) || !sha.matches("[0-9a-f]{40}")) {
+                throw new IllegalStateException("Existing path is not a regular test file");
+            }
+            payload.put("sha", sha);
+            changed = !encoded.equals(file.path("content").asText("").replaceAll("\\s", ""));
+        } else if (current.statusCode() != 404) {
+            throw new IllegalStateException("Cannot verify existing test file");
+        }
+        if (changed) {
+            HttpResponse<String> uploaded = send(authorizedPut(fileUrl, installationId, payload.toString()));
+            if (uploaded.statusCode() != 200 && uploaded.statusCode() != 201) {
+                throw new IllegalStateException("Could not update heal branch");
+            }
+        }
+        if (!pullRequests.isEmpty()) {
+            return new TestPullRequest(pullRequests.get(0).path("html_url").asText(), branch);
+        }
+        String body = "Playwright passed against staging SHA `" + expectedSha + "`. This PR changes only `"
+                + filePath + "`. Review the locator change before merging.";
+        String request = jsonMapper.writeValueAsString(new PullRequestRequest("heal stale playwright test", body, branch, base));
+        HttpResponse<String> opened = send(authorizedPost(repoUrl + "/pulls", installationId, request));
+        if (opened.statusCode() != 201) {
+            throw new IllegalStateException("Could not open heal pull request");
+        }
+        return new TestPullRequest(jsonMapper.readTree(opened.body()).path("html_url").asText(), branch);
+    }
+
+    private void verifyOriginalTest(long installationId, String fileUrl, String expectedSha, String original) {
+        HttpResponse<String> response = send(authorized(fileUrl + "?ref=" + expectedSha, installationId));
+        if (response.statusCode() == 404) {
+            return;
+        }
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("Cannot verify original test on GitHub");
+        }
+        JsonNode file = jsonMapper.readTree(response.body());
+        String remote = new String(Base64.getMimeDecoder().decode(file.path("content").asText()), StandardCharsets.UTF_8);
+        if (!"file".equals(file.path("type").asText()) || !"base64".equals(file.path("encoding").asText())
+                || !remote.replace("\r\n", "\n").equals(original.replace("\r\n", "\n"))) {
+            throw new IllegalStateException("Local test differs from the original file on GitHub");
+        }
+    }
+
+    private String queryValue(String value) {
+        return java.net.URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
     private String getRefSha(long installationId, String repoFullName, String branch) {
+        String sha = findRefSha(installationId, repoFullName, branch);
+        if (sha == null) {
+            throw new IllegalStateException("Branch does not exist");
+        }
+        return sha;
+    }
+
+    private String findRefSha(long installationId, String repoFullName, String branch) {
         String url = API + "/repos/" + repoFullName + "/git/ref/heads/" + branch;
         HttpResponse<String> response = send(authorized(url, installationId));
+        if (response.statusCode() == 404) {
+            return null;
+        }
         if (response.statusCode() != 200) {
             throw new IllegalStateException("Đọc branch gốc thất bại: HTTP "
                     + response.statusCode() + " " + response.body());
         }
         RefResponse ref = jsonMapper.readValue(response.body(), RefResponse.class);
         return ref.object().sha();
+    }
+
+    public record TestPullRequest(String url, String branch) {
     }
 
     private void createBranch(long installationId, String repoFullName, String branch, String sha) {
@@ -190,7 +293,7 @@ public class GitHubApiClient {
         return (put ? builder.PUT(publisher) : builder.POST(publisher)).build();
     }
 
-    private HttpResponse<String> send(HttpRequest request) {
+    HttpResponse<String> send(HttpRequest request) {
         try {
             return http.send(request, HttpResponse.BodyHandlers.ofString());
         } catch (IOException e) {

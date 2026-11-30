@@ -3,12 +3,18 @@ package com.nbl.cfa.orchestrator;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Map;
+import java.util.List;
+import java.nio.file.Path;
+import com.nbl.cfa.github.GitHubApiClient;
+import com.nbl.cfa.repo.RepoConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,11 +27,18 @@ import tools.jackson.databind.json.JsonMapper;
 
 class OrchestratorPipelineMockTest {
 
+    private static final String STAGING = "http://127.0.0.1:5173";
+    private static final String SHA = "a".repeat(40);
+    private static final String IMAGE = "ghcr.io/nblfrommars/ci-sandbox:sha-" + SHA;
+    private static final String ORIGINAL = "await expect(page.getByText('old label')).toBeVisible();";
+    private static final String REPAIRED = "await expect(page.getByText('new label')).toBeVisible();";
     @Mock
     private OpenClawAgentClient agentClient;
 
     @Mock
     private OrchestratorAuditStore auditStore;
+
+    @Mock private StaleTestSupport staleTests;
 
     private OrchestratorPipeline pipeline;
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
@@ -35,7 +48,7 @@ class OrchestratorPipelineMockTest {
         MockitoAnnotations.openMocks(this);
         OrchestratorCoordinator coordinator = new OrchestratorCoordinator(agentClient,
                 new OrchestratorStateMachine(), auditStore, jsonMapper);
-        pipeline = new OrchestratorPipeline(coordinator);
+        pipeline = new OrchestratorPipeline(coordinator, staleTests);
     }
 
     @Test
@@ -43,21 +56,76 @@ class OrchestratorPipelineMockTest {
         String sha = "a".repeat(40);
         String image = "ghcr.io/nblfrommars/ci-sandbox:sha-" + sha;
         when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", """
-                {"output":{"image":"%s","health":"healthy"}}
-                """.formatted(image)));
+                {"output":{"image":"%s","health":"healthy","url":"%s"}}
+                """.formatted(image, STAGING)));
         when(agentClient.call(eq("test"), any())).thenReturn(testReply("run-test", true));
 
         AgentTask test = new AgentTask("run-test", "test", Map.of("head_sha", sha,
                 "changed_files", java.util.List.of("app/src/App.tsx"), "diff_summary", "Modified the app"));
-        OrchestratorContext result = pipeline.run(initial(), new AgentTask("run-deploy", "deploy", Map.of("tag", image)), test,
+        OrchestratorContext result = pipeline.run(initial(), new AgentTask("run-deploy", "deploy",
+                        Map.of("tag", image, "staging_url", STAGING)), test,
                 task("triage"), new AgentTask("run-rollback", "deploy", Map.of("action", "rollback")),
                 new AgentTask("run-heal", "test", Map.of("action", "heal")));
 
         assertEquals(OrchestratorState.PROMOTE_PENDING, result.run().state());
         verify(auditStore).recordTransition(eq(7L), eq(OrchestratorState.TESTING), eq(OrchestratorEvent.TEST_PASSED),
                 eq(OrchestratorState.PROMOTE_PENDING), eq("test"), eq("ok"), any());
-        verify(agentClient).call("test", test);
+        var input = new java.util.HashMap<>(test.input());
+        input.put("staging_url", STAGING);
+        input.put("staging_health", "healthy");
+        verify(agentClient).call("test", new AgentTask(test.taskId(), test.task(), input));
         verify(agentClient, never()).call(eq("triage"), any());
+    }
+
+    @Test
+    void rejectsDeploymentUrlOutsideTheRegistry() {
+        String image = "ghcr.io/nblfrommars/ci-sandbox:sha-" + "a".repeat(40);
+        when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", """
+                {"output":{"image":"%s","health":"healthy","url":"http://127.0.0.1:5123"}}
+                """.formatted(image)));
+
+        assertEquals(OrchestratorState.NEEDS_HUMAN,
+                pipeline.run(initial(), new AgentTask("run-deploy", "deploy", Map.of("tag", image, "staging_url", STAGING)),
+                        task("test"), task("triage"), task("deploy"), task("test")).run().state());
+        verify(agentClient, never()).call(eq("test"), any());
+        verify(auditStore).recordTransition(7L, OrchestratorState.TESTING, OrchestratorEvent.TEST_NEEDS_HUMAN,
+                OrchestratorState.NEEDS_HUMAN, "test", "staging_url_unverified", "{}");
+    }
+
+    @Test
+    void forwardsSanitizedFailureEvidenceWithPipelineSha() {
+        String sha = "a".repeat(40);
+        String image = "ghcr.io/nblfrommars/ci-sandbox:sha-" + sha;
+        when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", """
+                {"output":{"image":"%s","health":"healthy","url":"%s"}}
+                """.formatted(image, STAGING)));
+        var payload = (tools.jackson.databind.node.ObjectNode) testReply("run-test", false).payload();
+        var output = (tools.jackson.databind.node.ObjectNode) payload.path("output");
+        output.put("output_tail", "Authorization: demo-sensitive-value\nexpected 1 received 0");
+        output.put("artifact_ref", "ci-failure-testgen-a1b2c3d4");
+        when(agentClient.call(eq("test"), any())).thenReturn(new AgentInvocationResult("test", false, 0, payload, ""));
+        when(agentClient.call(eq("triage"), any())).thenReturn(reply("""
+                {"verdict":"needs_human","reason":"Need more evidence","evidence":[]}
+                """));
+
+        var test = new AgentTask("run-test", "test", Map.of("head_sha", sha));
+        pipeline.run(initial(), new AgentTask("run-deploy", "deploy", Map.of("tag", image, "staging_url", STAGING)),
+                test, task("triage"), task("deploy"), task("test"));
+
+        var request = ArgumentCaptor.forClass(AgentTask.class);
+        verify(agentClient).call(eq("triage"), request.capture());
+        var input = request.getValue().input();
+        assertEquals(sha, input.get("head_sha"));
+        assertEquals("counter.spec.ts", input.get("test_path"));
+        assertEquals("[redacted]\nexpected 1 received 0", input.get("output_tail"));
+        assertEquals("ci-failure-testgen-a1b2c3d4", input.get("artifact_ref"));
+        assertEquals("counter", ((JsonNode) input.get("failures")).get(0).path("title").asText());
+        var auditPayload = ArgumentCaptor.forClass(String.class);
+        verify(auditStore).recordTransition(eq(7L), eq(OrchestratorState.TESTING), eq(OrchestratorEvent.TEST_FAILED),
+                eq(OrchestratorState.TRIAGING), eq("test"), eq("failed"), auditPayload.capture());
+        assertFalse(auditPayload.getValue().contains("demo-sensitive-value"));
+        assertEquals(input.get("output_tail"), jsonMapper.readTree(auditPayload.getValue())
+                .path("output").path("output_tail").asText());
     }
 
     @ParameterizedTest
@@ -132,19 +200,82 @@ class OrchestratorPipelineMockTest {
     }
 
     @Test
-    void mockStaleTestBranchHealsAndReturnsToTesting() {
-        when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", "{}"));
-        when(agentClient.call(eq("test"), any())).thenReturn(
-                testReply("run-test", false), result("ok", "{}"));
-        when(agentClient.call(eq("triage"), any())).thenReturn(reply("""
-                {"verdict":"STALE_TEST","reason":"Locator changed","evidence":["text changed"]}
-                """));
+    void healedTestOpensReviewAfterTrustedValidation() throws Exception {
+        StaleTestSupport.Spec spec = mockHeal("passed");
+        when(staleTests.publish(spec, REPAIRED, SHA)).thenReturn(new GitHubApiClient.TestPullRequest(
+                "https://github.com/nblfrommars/ci-sandbox/pull/20", "ai/tests-heal-123"));
+        assertEquals(OrchestratorState.TEST_PR_PENDING, runHeal().run().state());
+        var calls = org.mockito.Mockito.inOrder(staleTests);
+        calls.verify(staleTests).validate(spec, REPAIRED, IMAGE, STAGING);
+        calls.verify(staleTests).publish(spec, REPAIRED, SHA);
+        verify(auditStore, never()).recordTransition(anyLong(), any(), eq(OrchestratorEvent.TEST_PASSED),
+                any(), any(), any(), any());
+    }
 
-        OrchestratorContext result = pipeline.run(initial(), task("deploy"), task("test"),
-                task("triage"), new AgentTask("run-rollback", "deploy", Map.of("action", "rollback")),
-                new AgentTask("heal", "test", Map.of("action", "heal", "heal_round", 1)));
+    @Test
+    void noFourthHealWhenTestsKeepFailing() throws Exception {
+        StaleTestSupport.Spec spec = mockHeal("failed");
+        assertEquals(OrchestratorState.NEEDS_HUMAN, runHeal().run().state());
+        verify(staleTests, times(3)).validate(eq(spec), any(), eq(IMAGE), eq(STAGING));
+        verify(agentClient, times(4)).call(eq("triage"), any());
+        verify(staleTests, never()).publish(any(), any(), any());
+        var audit = ArgumentCaptor.forClass(String.class);
+        verify(auditStore).recordTransition(eq(7L), eq(OrchestratorState.TRIAGING),
+                eq(OrchestratorEvent.HEAL_LIMIT_REACHED), eq(OrchestratorState.NEEDS_HUMAN), eq("triage"),
+                eq("heal_limit_reached"), audit.capture());
+        assertEquals(3, jsonMapper.readTree(audit.getValue()).path("heal_round").asInt());
+    }
 
-        assertEquals(OrchestratorState.TESTING, result.run().state());
+    @ParameterizedTest
+    @ValueSource(strings = {"APP_BUG", "needs_human"})
+    void obeysTriageVerdictAfterFailedHeal(String verdict) throws Exception {
+        StaleTestSupport.Spec spec = mockHeal("failed");
+        when(agentClient.call(eq("triage"), any())).thenReturn(triageReply("STALE_TEST"), triageReply(verdict));
+        assertEquals(OrchestratorState.NEEDS_HUMAN, runHeal().run().state());
+        verify(staleTests).validate(spec, REPAIRED, IMAGE, STAGING);
+        verify(staleTests, never()).publish(any(), any(), any());
+        if ("APP_BUG".equals(verdict)) {
+            verify(agentClient).call("deploy", new AgentTask("run-rollback", "deploy", Map.of("action", "rollback")));
+        }
+    }
+
+    private StaleTestSupport.Spec mockHeal(String validation) throws Exception {
+        var repo = new RepoConfig("nblfrommars/ci-sandbox", true, "local", null, null, null);
+        var spec = new StaleTestSupport.Spec(repo, 99, 123, "counter.spec.ts", Path.of("counter.spec.ts"), ORIGINAL);
+        when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", """
+                {"output":{"image":"%s","health":"healthy","url":"%s"}}
+                """.formatted(IMAGE, STAGING)));
+        when(agentClient.call(eq("test"), any())).thenAnswer(call -> {
+            AgentTask test = call.getArgument(1);
+            if ("run-test".equals(test.taskId())) {
+                return testReply("run-test", false);
+            }
+            return reply("""
+                    {"task_id":"%s","status":"ok","summary":"Correct locator",
+                     "output":{"old_locator":"getByText('old label')","new_locator":"getByText('new label')"}}
+                    """.formatted(test.taskId()));
+        });
+        when(agentClient.call(eq("triage"), any())).thenReturn(triageReply("STALE_TEST"));
+        when(staleTests.load(any(), eq("counter.spec.ts"))).thenReturn(spec);
+        when(staleTests.selectors(any())).thenReturn(List.of("getByText('old label')"));
+        when(staleTests.apply(any(), eq("getByText('old label')"), eq("getByText('new label')"))).thenReturn(REPAIRED);
+        when(staleTests.validate(spec, REPAIRED, IMAGE, STAGING)).thenReturn(jsonMapper.readTree("""
+                {"status":"%s","output":"1 failed","tested_image":"%s","staging_url":"%s"}
+                """.formatted(validation, IMAGE, STAGING)));
+        return spec;
+    }
+
+    private AgentInvocationResult triageReply(String verdict) {
+        return reply("""
+                {"verdict":"%s","reason":"Confirmed from test evidence","evidence":["text changed"]}
+                """.formatted(verdict));
+    }
+
+    private OrchestratorContext runHeal() {
+        return pipeline.run(initial(), new AgentTask("run-deploy", "deploy", Map.of("tag", IMAGE, "staging_url", STAGING)),
+                new AgentTask("run-test", "test", Map.of("head_sha", SHA)), task("triage"),
+                new AgentTask("run-rollback", "deploy", Map.of("action", "rollback")),
+                new AgentTask("run-heal", "test", Map.of("action", "heal")));
     }
 
     @Test
@@ -185,8 +316,8 @@ class OrchestratorPipelineMockTest {
         String failures = passed ? "[]" : "[{\"title\":\"counter\",\"error\":\"HTTP 500\"}]";
         JsonNode payload = jsonMapper.readTree("""
                 {"task_id":"%s","status":"%s","summary":"Playwright result",
-                 "output":{"passed":%s,"failures":%s,"test_path":"counter.spec.ts"}}
-                """.formatted(taskId, passed ? "ok" : "failed", passed, failures));
+                 "output":{"passed":%s,"failures":%s,"test_path":"counter.spec.ts","staging_url":"%s"}}
+                """.formatted(taskId, passed ? "ok" : "failed", passed, failures, STAGING));
         return new AgentInvocationResult("test", false, 0, payload, "");
     }
 

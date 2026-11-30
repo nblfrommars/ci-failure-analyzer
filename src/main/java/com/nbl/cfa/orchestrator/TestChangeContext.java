@@ -51,7 +51,7 @@ record TestChangeContext(List<String> changedFiles, String diffSummary) {
         return path.startsWith(appDirectory) && !path.startsWith(generatedDirectory);
     }
 
-    private static boolean safePath(String path) {
+    static boolean safePath(String path) {
         return path.length() <= MAX_PATH_LENGTH && SIMPLE_PATH.matcher(path).matches()
                 && !SENSITIVE_PATH.matcher(path).find();
     }

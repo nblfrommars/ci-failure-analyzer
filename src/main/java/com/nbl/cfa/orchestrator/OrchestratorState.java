@@ -7,6 +7,8 @@ public enum OrchestratorState {
     TRIAGING,
     ROLLING_BACK,
     HEALING,
+    TEST_PR_OPENING,
+    TEST_PR_PENDING,
     NEEDS_HUMAN,
     PROMOTE_PENDING,
     PROMOTE_APPROVED,
