@@ -101,6 +101,13 @@ public class OrchestratorPipeline {
 
         ObjectNode evidence = failureEvidence((ObjectNode) reply, output, failures);
         context = coordinator.transition(context, OrchestratorEvent.TEST_FAILED, "test", "failed", evidence);
+        var rollbackInput = new HashMap<>(rollbackTask.input());
+        if (testedImage != null) {
+            String previous = deployStep.result().payload().path("output").path("previous_image").asText("");
+            rollbackInput.put("expected_current_image", testedImage);
+            rollbackInput.put("expected_previous_image", previous);
+        }
+        rollbackTask = new AgentTask(rollbackTask.taskId(), rollbackTask.task(), rollbackInput);
         return triageAndHeal(context, triageTask, rollbackTask, healTask, evidence, headSha, testedImage, expectedUrl);
     }
 
@@ -260,8 +267,13 @@ public class OrchestratorPipeline {
         String cleaned = cleanEvidence(tail, 800);
         output.put("output_tail", cleaned);
         var failures = output.putArray("failures");
-        checked.path("failed_titles").forEach(title -> failures.addObject()
-                .put("title", cleanEvidence(title.asText(), 160)).put("error", cleaned));
+        JsonNode titles = checked.path("failed_titles");
+        JsonNode messages = checked.path("failure_messages");
+        for (int index = 0; index < Math.min(8, titles.size()); index++) {
+            String error = messages.path(index).asText("");
+            failures.addObject().put("title", cleanEvidence(titles.path(index).asText(), 160))
+                    .put("error", error.isBlank() ? cleaned : cleanEvidence(error, 800));
+        }
         if (failures.isEmpty()) {
             failures.addObject().put("title", testPath).put("error", cleaned);
         }

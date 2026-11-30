@@ -33,7 +33,7 @@ public class OrchestratorStateMachine {
                 OrchestratorEvent.TRIAGE_NEEDS_HUMAN, OrchestratorState.NEEDS_HUMAN));
         table.put(OrchestratorState.ROLLING_BACK, Map.of(
                 OrchestratorEvent.ROLLBACK_SUCCEEDED, OrchestratorState.NEEDS_HUMAN,
-                OrchestratorEvent.ROLLBACK_FAILED, OrchestratorState.FAILED));
+                OrchestratorEvent.ROLLBACK_FAILED, OrchestratorState.NEEDS_HUMAN));
         table.put(OrchestratorState.HEALING, Map.of(
                 OrchestratorEvent.HEAL_SUCCEEDED, OrchestratorState.TESTING,
                 OrchestratorEvent.HEAL_FAILED, OrchestratorState.NEEDS_HUMAN));

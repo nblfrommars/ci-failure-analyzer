@@ -63,11 +63,14 @@ public class OrchestratorAuditStore {
                             OrchestratorEvent event, OrchestratorState toState,
                             String agentId, String status, String payloadJson) {
         jdbc.sql("""
-                        INSERT INTO orchestrator_event
-                            (orchestrator_run_id, from_state, event, to_state,
-                             agent_id, status, payload)
-                        VALUES (:runId, :fromState, :event, :toState,
-                                :agentId, :status, CAST(:payload AS jsonb))
+                        WITH recorded AS (
+                            INSERT INTO orchestrator_event
+                                (orchestrator_run_id, from_state, event, to_state, agent_id, status, payload)
+                            VALUES (:runId, :fromState, :event, :toState, :agentId, :status, CAST(:payload AS jsonb))
+                            RETURNING id
+                        )
+                        INSERT INTO telegram_alert (event_id)
+                        SELECT id FROM recorded WHERE :notify
                         """)
                 .param("runId", runId)
                 .param("fromState", fromState == null ? null : fromState.name())
@@ -75,6 +78,10 @@ public class OrchestratorAuditStore {
                 .param("toState", toState.name())
                 .param("agentId", agentId)
                 .param("status", status)
+                .param("notify", event == OrchestratorEvent.DEPLOY_FAILED
+                        || (toState == OrchestratorState.NEEDS_HUMAN
+                            && event != OrchestratorEvent.PROMOTION_REJECTED
+                            && event != OrchestratorEvent.PROMOTION_EXPIRED))
                 .param("payload", payloadJson == null ? "{}" : payloadJson)
                 .update();
     }

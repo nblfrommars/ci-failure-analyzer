@@ -15,11 +15,13 @@ class TelegramApprovalWorker {
     private static final Logger log = LoggerFactory.getLogger(TelegramApprovalWorker.class);
     private final TelegramApprovalService service;
     private final TelegramClient telegram;
+    private final TelegramAlertService alerts;
     private long offset;
 
-    TelegramApprovalWorker(TelegramApprovalService service, TelegramClient telegram) {
+    TelegramApprovalWorker(TelegramApprovalService service, TelegramClient telegram, TelegramAlertService alerts) {
         this.service = service;
         this.telegram = telegram;
+        this.alerts = alerts;
     }
 
     @Scheduled(fixedDelay = 2000)
@@ -44,6 +46,15 @@ class TelegramApprovalWorker {
             }
         } catch (IllegalStateException e) {
             log.warn("Đọc hoặc xử lý cập nhật Telegram thất bại: {}", e.getMessage());
+        }
+    }
+
+    @Scheduled(fixedDelay = 2000)
+    void notifyFailures() {
+        try {
+            alerts.sendPending();
+        } catch (IllegalStateException e) {
+            log.warn("Gửi cảnh báo Telegram thất bại: {}", e.getMessage());
         }
     }
 }

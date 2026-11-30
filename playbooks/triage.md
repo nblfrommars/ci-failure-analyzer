@@ -28,7 +28,7 @@ Không sử dụng hoặc yêu cầu:
 4. Phân loại theo quy tắc bên dưới.
 5. Kết thúc bằng đúng một JSON object, không thêm Markdown hay lời giải thích ngoài JSON.
 
-Khi Orchestrator gửi bằng chứng Playwright của staging, đọc `head_sha`, tên test và lỗi trong `failures`, `test_path` và `output_tail` nếu có. `artifact_ref` là mã tham chiếu cục bộ. GitHub Actions có thể đã pass trong trường hợp này. Với task Orchestrator, sao chép `taskId` sang `task_id`, dùng `status: "ok"` khi đã hoàn tất phân loại và đặt `verdict`, `reason`, `evidence` trong `output`. Verdict `needs_human` vẫn là một kết quả phân loại hợp lệ.
+Khi Orchestrator gửi bằng chứng Playwright của staging, đọc `head_sha`, tên test và lỗi trong `failures`, `test_path` và `output_tail` nếu có. `artifact_ref` là mã tham chiếu cục bộ. CI pass chỉ mô tả ca đã chạy trong GitHub Actions. Cần bằng chứng về locator hoặc nhãn thay thế để kết luận `STALE_TEST`. Nếu thao tác thành công và assertion có chờ vẫn ghi nhận kết quả nghiệp vụ sai, phân loại `APP_BUG` khi bằng chứng đủ. Với task Orchestrator, sao chép `taskId` sang `task_id`, dùng `status: "ok"` khi đã hoàn tất phân loại và đặt `verdict`, `reason`, `evidence` trong `output`.
 
 ## Quy tắc verdict
 

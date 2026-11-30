@@ -25,7 +25,7 @@ Không dùng `exec`, không build image tại local, không deploy production, k
 {
   "task_id": "run-142",
   "status": "ok|failed|needs_human",
-  "output": {"image": "<image từ tool>", "url": "<url từ tool>", "health": "healthy"},
+  "output": {"image": "<image từ tool>", "url": "<url từ tool>", "health": "healthy", "previous_image": "<image trước đó nếu có>"},
   "summary": "Staging đã sẵn sàng"
 }
 ```
@@ -33,9 +33,9 @@ Không dùng `exec`, không build image tại local, không deploy production, k
 ## Quy trình rollback
 
 1. Chỉ rollback khi task có `action=rollback` và `env=staging`.
-2. Gọi `deploy-mcp__rollback`.
-3. Gọi lại `health_check`.
-4. Không tự retry quá một lần; lỗi không rõ ràng thì trả `needs_human`.
+2. Gọi `deploy-mcp__rollback` với đúng `expected_current_image` và `expected_previous_image` của task.
+3. Sao chép `rolled_back_to` và `health` từ tool vào `output`. Trả `ok` khi image khớp đích và `health=healthy`.
+4. Khi tool từ chối hai SHA hoặc không xác nhận được trạng thái, trả `failed` để CFA đưa lượt xử lý về `NEEDS_HUMAN`.
 
 ## Guardrail
 

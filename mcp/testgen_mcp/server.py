@@ -133,12 +133,7 @@ def _run_tests(relative_path: str, timeout_seconds: int, staging_url: str,
         if verify_results and report_path.is_file():
             report = json.loads(report_path.read_text(encoding="utf-8"))
             summary = _test_outcomes(report.get("suites", []))
-    output = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", output).replace("\x00", "")
-    output = output.replace(str(app_root) + os.sep, "").replace(app_root.as_posix() + "/", "")
-    output = re.sub(r"(?m)^\s*Error Context:[^\n]*", "", output)
-    output = re.sub(r"─{4,}", "─", output)
-    output = PRIVATE_LOG_LINE.sub("[redacted]", output)
-    output = CREDENTIAL.sub("[redacted]", output).strip()
+    output = _clean_output(output, app_root)
     status = "timeout" if exit_code is None else "passed" if exit_code == 0 else "failed"
     if verify_results and status != "timeout":
         if status == "passed" and not summary.get("passed") or status == "failed" and not summary.get("failed"):
@@ -156,13 +151,25 @@ def _run_tests(relative_path: str, timeout_seconds: int, staging_url: str,
         response["staging_url"] = staging_url
     if verify_results:
         response["failed_titles"] = summary.get("failed", [])[:8]
+        response["failure_messages"] = [
+            _clean_output(message, app_root)[:MAX_OUTPUT_CHARS]
+            for message in summary.get("failure_messages", [])[:8]
+        ]
     if status != "passed" and any(file.is_file() for file in artifact_dir.rglob("*")):
         response["artifact_ref"] = artifact_dir.name
     return response
 
 
+def _clean_output(output: str, app_root: Path) -> str:
+    output = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", output).replace("\x00", "")
+    output = output.replace(str(app_root) + os.sep, "").replace(app_root.as_posix() + "/", "")
+    output = re.sub(r"(?m)^\s*Error Context:[^\n]*", "", output)
+    output = re.sub(r"─{4,}", "─", output)
+    return CREDENTIAL.sub("[redacted]", PRIVATE_LOG_LINE.sub("[redacted]", output)).strip()
+
+
 def _test_outcomes(suites: list[dict[str, Any]]) -> dict[str, list[str]]:
-    outcomes: dict[str, list[str]] = {"passed": [], "failed": []}
+    outcomes: dict[str, list[str]] = {"passed": [], "failed": [], "failure_messages": []}
     for suite in suites:
         nested = _test_outcomes(suite.get("suites", []))
         for kind in outcomes:
@@ -177,6 +184,8 @@ def _test_outcomes(suites: list[dict[str, Any]]) -> dict[str, list[str]]:
                     outcomes["passed"].append(spec["title"])
                 if status in ("failed", "timedOut"):
                     outcomes["failed"].append(spec["title"])
+                    errors = results[-1].get("errors", [])
+                    outcomes["failure_messages"].append("\n".join(error.get("message", "") for error in errors))
     return outcomes
 
 

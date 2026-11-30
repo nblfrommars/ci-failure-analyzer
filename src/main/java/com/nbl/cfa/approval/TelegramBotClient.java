@@ -41,6 +41,16 @@ public class TelegramBotClient implements TelegramClient {
     }
 
     @Override
+    public long sendAlert(long chatId, String text) {
+        long messageId = post("sendMessage", Map.of("chat_id", chatId, "text", text,
+                "link_preview_options", Map.of("is_disabled", true))).path("message_id").asLong(0);
+        if (messageId <= 0) {
+            throw new IllegalStateException("Telegram không xác nhận mã tin nhắn cảnh báo");
+        }
+        return messageId;
+    }
+
+    @Override
     public List<Update> getUpdates(long offset) {
         JsonNode result = post("getUpdates", Map.of("offset", offset, "timeout", 5,
                 "allowed_updates", List.of("callback_query")));

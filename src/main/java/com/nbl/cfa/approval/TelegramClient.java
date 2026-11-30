@@ -5,6 +5,7 @@ import java.util.UUID;
 
 public interface TelegramClient {
     void sendApproval(long chatId, String text, UUID approvalId);
+    long sendAlert(long chatId, String text);
 
     List<Update> getUpdates(long offset);
 

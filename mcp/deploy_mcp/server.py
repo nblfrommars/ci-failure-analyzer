@@ -74,14 +74,28 @@ def health_check() -> dict[str, Any]:
 
 
 @mcp.tool()
-def rollback() -> dict[str, Any]:
+def rollback(expected_current_image: str = "", expected_previous_image: str = "") -> dict[str, Any]:
     """Rollback staging về image trước đó; không có thao tác production."""
-    previous = _read_state().get("previous_image")
+    state = _read_state()
+    previous = state.get("previous_image")
+    if expected_current_image or expected_previous_image:
+        _validate_staging_image(expected_current_image)
+        _validate_staging_image(expected_previous_image)
+        actual = subprocess.run(
+            ["docker", "inspect", "--format", "{{.Config.Image}} {{.State.Health.Status}}", "deploy-ci-sandbox-1"],
+            check=True, capture_output=True, encoding="utf-8", timeout=10,
+        ).stdout.strip()
+        if (state.get("current_image") == expected_previous_image
+                and actual == expected_previous_image + " healthy"):
+            return {"ok": True, "environment": "staging", "rolled_back_to": expected_previous_image, "health": "healthy"}
+        if (expected_current_image == expected_previous_image or state.get("current_image") != expected_current_image
+                or previous != expected_previous_image or actual.split(" ", 1)[0] != expected_current_image):
+            raise ValueError("Staging rollback does not match the recorded images")
     if not previous:
         raise ValueError("Chưa có image trước đó để rollback staging")
     _validate_staging_image(previous)
-    deploy(previous)
-    return {"ok": True, "environment": "staging", "rolled_back_to": previous}
+    result = deploy(previous)
+    return {"ok": True, "environment": "staging", "rolled_back_to": previous, "health": result["health"]}
 
 
 if __name__ == "__main__":

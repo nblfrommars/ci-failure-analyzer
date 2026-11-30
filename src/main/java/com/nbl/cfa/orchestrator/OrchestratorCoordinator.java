@@ -3,6 +3,7 @@ package com.nbl.cfa.orchestrator;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Service;
 
@@ -12,6 +13,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** Điều phối task qua OpenClaw và ghi lại mọi transition vào audit store. */
 @Service
 public class OrchestratorCoordinator {
+    private static final Pattern SHA_IMAGE = Pattern.compile("(ghcr\\.io/[a-z0-9._-]+/[a-z0-9._/-]+):sha-[0-9a-f]{40}");
 
     private final OpenClawAgentClient agentClient;
     private final OrchestratorStateMachine stateMachine;
@@ -82,8 +84,7 @@ public class OrchestratorCoordinator {
             case "APP_BUG" -> {
                 OrchestratorContext next = transition(context, OrchestratorEvent.TRIAGE_APP_BUG,
                         "triage", "ok", triagePayload);
-                AgentStep step = executeAgentStep(next, rollbackTask,
-                        OrchestratorEvent.ROLLBACK_SUCCEEDED, OrchestratorEvent.ROLLBACK_FAILED);
+                AgentStep step = rollbackStaging(next, rollbackTask);
                 yield new BranchExecution("APP_BUG", step.context(), step.result());
             }
             case "STALE_TEST" -> {
@@ -101,6 +102,40 @@ public class OrchestratorCoordinator {
             }
             default -> throw new IllegalArgumentException("Verdict Triage không hợp lệ: " + verdict);
         };
+    }
+
+    private AgentStep rollbackStaging(OrchestratorContext context, AgentTask task) {
+        String current = Objects.toString(task.input().get("expected_current_image"), "");
+        String previous = Objects.toString(task.input().get("expected_previous_image"), "");
+        var audit = jsonMapper.createObjectNode();
+        var from = SHA_IMAGE.matcher(current);
+        var to = SHA_IMAGE.matcher(previous);
+        if (!from.matches() || !to.matches() || current.equals(previous) || !from.group(1).equals(to.group(1))) {
+            return new AgentStep(transition(context, OrchestratorEvent.ROLLBACK_FAILED,
+                    "deploy", "rollback_target_unavailable", audit), null);
+        }
+        audit.put("failed_image", current).put("expected_image", previous);
+        AgentInvocationResult result;
+        try {
+            result = runAgent(task);
+        } catch (IllegalStateException e) {
+            return new AgentStep(transition(context, OrchestratorEvent.ROLLBACK_FAILED,
+                    "deploy", "cli_error", audit), null);
+        }
+        JsonNode reply = result.payload();
+        boolean verified = !result.timedOut() && result.exitCode() == 0 && reply != null
+                && task.taskId().equals(reply.path("task_id").asText())
+                && "ok".equals(reply.path("status").asText())
+                && previous.equals(reply.path("output").path("rolled_back_to").asText())
+                && "healthy".equals(reply.path("output").path("health").asText());
+        if (!verified) {
+            String status = result.timedOut() ? "timeout" : "rollback_unverified";
+            return new AgentStep(transition(context, OrchestratorEvent.ROLLBACK_FAILED,
+                    "deploy", status, audit), result);
+        }
+        audit.put("rolled_back_to", previous).put("health", "healthy");
+        return new AgentStep(transition(context, OrchestratorEvent.ROLLBACK_SUCCEEDED,
+                "deploy", "ok", audit), result);
     }
 
     private AgentStep executeAgentStep(OrchestratorContext context,

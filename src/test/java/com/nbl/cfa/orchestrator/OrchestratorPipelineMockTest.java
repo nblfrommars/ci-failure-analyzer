@@ -30,6 +30,7 @@ class OrchestratorPipelineMockTest {
     private static final String STAGING = "http://127.0.0.1:5173";
     private static final String SHA = "a".repeat(40);
     private static final String IMAGE = "ghcr.io/nblfrommars/ci-sandbox:sha-" + SHA;
+    private static final String BASELINE = "ghcr.io/nblfrommars/ci-sandbox:sha-" + "b".repeat(40);
     private static final String ORIGINAL = "await expect(page.getByText('old label')).toBeVisible();";
     private static final String REPAIRED = "await expect(page.getByText('new label')).toBeVisible();";
     @Mock
@@ -235,7 +236,8 @@ class OrchestratorPipelineMockTest {
         verify(staleTests).validate(spec, REPAIRED, IMAGE, STAGING);
         verify(staleTests, never()).publish(any(), any(), any());
         if ("APP_BUG".equals(verdict)) {
-            verify(agentClient).call("deploy", new AgentTask("run-rollback", "deploy", Map.of("action", "rollback")));
+            verify(agentClient).call("deploy", new AgentTask("run-rollback", "deploy", Map.of("action", "rollback",
+                    "expected_current_image", IMAGE, "expected_previous_image", BASELINE)));
         }
     }
 
@@ -243,8 +245,10 @@ class OrchestratorPipelineMockTest {
         var repo = new RepoConfig("nblfrommars/ci-sandbox", true, "local", null, null, null);
         var spec = new StaleTestSupport.Spec(repo, 99, 123, "counter.spec.ts", Path.of("counter.spec.ts"), ORIGINAL);
         when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", """
-                {"output":{"image":"%s","health":"healthy","url":"%s"}}
-                """.formatted(IMAGE, STAGING)));
+                {"output":{"image":"%s","health":"healthy","url":"%s","previous_image":"%s"}}
+                """.formatted(IMAGE, STAGING, BASELINE)), reply("""
+                {"task_id":"run-rollback","status":"ok","output":{"rolled_back_to":"%s","health":"healthy"}}
+                """.formatted(BASELINE)));
         when(agentClient.call(eq("test"), any())).thenAnswer(call -> {
             AgentTask test = call.getArgument(1);
             if ("run-test".equals(test.taskId())) {
