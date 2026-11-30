@@ -67,7 +67,7 @@
 - [x] `testgen-mcp`: đã tạo, đăng ký và probe thành công 3 tool; `run_tests` cố định Playwright. `open_pr` dùng endpoint Spring và GitHub App installation token, đã xác minh mở PR thật trên repo demo với branch `ai/tests-*` và file `app/e2e/tests/ai-generated/*.ts`.
 - [ ] Giới hạn `write_test` vào `e2e/tests/ai-generated/*.ts`; resolve path và từ chối path ngoài allowlist.
 - [ ] `run_tests` trả JSON gọn, lỗi tối đa khoảng 800 ký tự.
-- [ ] Nối `@playwright/mcp` cho các thao tác trình duyệt.
+- [x] Đăng ký `@playwright/mcp` 0.0.86 vào OpenClaw 2026.11.5. Chỉ cấp `browser_navigate`, `browser_snapshot`, `browser_click` và `browser_close` cho Test Agent. Browser headless dùng profile cô lập và cấu hình origin staging cổng 5173.
 - [ ] Kiểm thử từng MCP server độc lập bằng MCP Inspector.
 
 ### P1 — Dựng agent và playbook
@@ -293,7 +293,8 @@ Khi chuyển đổi, các thành phần vẫn giữ nguyên: MCP server, Playwri
 ### Còn làm được không cần quota
 
 - [x] Telegram approval và timeout/reject mặc định đã có skeleton và test local; live test cần bot token/chat ID.
-- [ ] Kết nối `@playwright/mcp` và kiểm thử MCP Inspector.
+- [x] MCP Inspector 2.17.0 mở staging qua Playwright MCP và ghi snapshot trợ năng có nút `Count is 0`. OpenClaw probe thấy đúng 4 tool đã chọn.
+- [x] Gọi Test Agent trực tiếp qua OpenClaw. Trace xác nhận `browser_navigate` và `browser_snapshot`, agent trả đúng tên nút `Count is 0` từ staging.
 - [ ] Prompt-injection test, container non-root, GHCR read-only.
 - [ ] Bổ sung dữ liệu đánh giá, tài liệu, video demo và báo cáo.
 - [ ] Sau khi agent thật ổn định, xóa mock không còn cần thiết và chạy lại test thật.
@@ -392,14 +393,48 @@ Thiết kế nằm ở [AGENTS.md](AGENTS.md), mục 5 và 8. Các mục sau c�
 - [x] Áp hợp đồng JSON cho bước Test và kiểm thử adapter OpenClaw. Orchestrator ghi `TEST_PASSED` khi kết quả đúng hợp đồng và chỉ gọi Triage khi có bằng chứng Playwright fail. Test lỗi hợp đồng và Triage lỗi CLI, timeout hoặc verdict sai được ghi audit và chuyển `NEEDS_HUMAN`. Bộ 31 test Java không cần Docker đã pass.
 - [x] Xác minh phản hồi JSON qua Gateway thật. Build-image attempt 6 ghi `DEPLOY_SUCCEEDED` → `TEST_PASSED` → `PROMOTE_PENDING` với đúng image SHA.
 - [x] Đối chiếu `NEEDS_HUMAN` trong PostgreSQL qua hai webhook thật. Attempt 7 nhận `needs_human` từ Triage Agent. Attempt 8 xác minh bằng chứng truyền sang Triage và việc lưu transition khi CLI lỗi có kiểm soát.
-- [ ] Nối Telegram approval hiện có với Orchestrator. Kiểm thử người duyệt đúng quyền, approve/reject/timeout và duyệt gắn với image/SHA đúng. Chỉ promote sau approve hợp lệ.
+- [x] Nối cổng duyệt Telegram với `PROMOTE_PENDING`. CFA chỉ tạo yêu cầu cho repo demo khi Playwright pass và báo cáo deploy xác nhận đúng image SHA. Duyệt chuyển `PROMOTE_APPROVED`. Từ chối hoặc hết hạn chuyển `NEEDS_HUMAN`. Kiểm thử 35/35 pass, gồm PostgreSQL thật qua Testcontainers và Telegram giả lập cho quyền duyệt, phản hồi trùng và audit đúng image.
+- [x] [Build-image attempt 9](https://github.com/nblfrommars/ci-sandbox/actions/runs/45483547344/attempts/9) chạy qua webhook thật tới `PROMOTE_PENDING`. Bot Telegram thật đã gửi yêu cầu gắn với image `sha-7bfeca36d7a89a3e757c23c609768398fd54111c` và CFA ghi nhận thời điểm gửi trong PostgreSQL.
+- [x] Xác minh nút **Duyệt** qua bot Telegram thật trên attempt 9. Lúc 20:51 giờ Việt Nam, PostgreSQL ghi đúng một sự kiện `PROMOTION_APPROVED` và trạng thái `PROMOTE_APPROVED`, với reviewer đúng cấu hình, quyết định trong thời hạn và image SHA khớp yêu cầu.
+- [ ] Kiểm thử thêm **Từ chối** và hết hạn qua bot Telegram thật nếu cần cho demo. Hai nhánh đã pass trong kiểm thử PostgreSQL với bot giả lập.
+- [ ] Triển khai production sau khi có đích triển khai được cấu hình. Chỉ tiếp tục với image đã được ghi nhận ở `PROMOTE_APPROVED`.
+
+#### Cấu hình bot demo trên máy local
+
+1. Tạo bot riêng cho CFA qua [@BotFather](https://t.me/BotFather), mở chat riêng với bot và gửi `/start`.
+2. Trước khi bật polling của CFA, lấy `message.chat.id` và `message.from.id` của tin `/start`. Chạy đoạn PowerShell sau và nhập token tại prompt. [Telegram Bot API](https://core.telegram.org/bots/api#getupdates)
+
+   ```powershell
+   $secureToken = Read-Host 'token bot telegram' -AsSecureString
+   $botToken = [Net.NetworkCredential]::new('', $secureToken).Password
+   try {
+       $updates = Invoke-RestMethod -Method Post -Uri ('https://api.telegram.org/bot' + $botToken + '/getUpdates') `
+           -ContentType 'application/json' -Body '{"allowed_updates":["message"]}' -ErrorAction Stop
+       $updates.result | ForEach-Object {
+           if ($_.message.text -eq '/start') {
+               [PSCustomObject]@{ chat_id = $_.message.chat.id; reviewer_id = $_.message.from.id }
+           }
+       }
+   } catch { Write-Warning 'Không lấy được cập nhật Telegram. Kiểm tra token và gửi lại /start.' }
+   finally { Remove-Variable botToken, secureToken }
+   ```
+
+3. Điền `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_REVIEWER_ID` trong `.env.local`. Bật `CFA_TELEGRAM_ENABLED=true` và giữ `CFA_ORCHESTRATOR_ENABLED=true`. Giữ `TELEGRAM_APPROVAL_TIMEOUT_MINUTES=30` hoặc đặt `1` để demo hết hạn.
+4. Khởi động lại CFA bằng `dev.local.ps1` và chạy một build-image attempt mới. Dùng hai lượt riêng để thử **Duyệt** và **Từ chối**. Đối chiếu `PROMOTE_APPROVED` hoặc `NEEDS_HUMAN` và `payload.image` trong `orchestrator_event`. Để một yêu cầu hết hạn để kiểm tra `PROMOTION_EXPIRED`.
 
 ### 2. Lọc webhook và truyền dữ liệu theo SHA
 
-- [ ] Lưu `workflow_run` trước khi lọc. Ghép Playwright pass và build/push GHCR pass cho cùng repo, nhánh và `head_sha`. Kiểm thử webhook đến đảo thứ tự, delivery trùng, CI fail và CI của SHA khác.
-- [ ] Chặn kích hoạt luồng deploy/sinh test với `ai/tests-*` hoặc diff chỉ đổi file trong `ai-generated/` theo cấu hình repo. Xác minh GitHub Actions vẫn chạy trên PR test và CFA vẫn lưu kết quả. Kiểm thử diff có cả app và test, push nhiều commit, rename vào/ra thư mục và danh sách file thiếu/không lấy được.
-- [ ] Dùng GitHub API lấy `changed_files` và `diff_summary` rút gọn, đối chiếu với SHA của image. Lọc secret và ghi lý do khi không đủ dữ liệu để kích hoạt.
-- [ ] Truyền `url`/`health` từ Deploy sang Test. Test nhận `head_sha`, `changed_files`, `diff_summary` và danh sách test hiện có. Xác minh Test dùng URL đúng và ưu tiên phần code đổi, tránh sinh trùng. Triage nhận SHA, tên test, `test_path`, output cuối đã rút gọn và artifact nếu có.
+- [x] Lưu `workflow_run` cùng đường dẫn và loại sự kiện trước khi lọc (migration V5). Deploy chỉ bắt đầu khi lượt `push` mới nhất của cả Playwright và build-image đều `completed/success` cho cùng repo, nhánh và `head_sha`. PostgreSQL chỉ tạo một lượt Orchestrator cho mỗi build-image run/attempt, kể cả khi nhận delivery trùng đồng thời. Bộ Maven pass 38/38, gồm kiểm thử đảo thứ tự, CI fail và khác repo/nhánh/SHA trên PostgreSQL thật.
+- [x] Xác minh cổng ghép SHA bằng webhook GitHub thật sau khi nạp V5 vào CFA demo. [Build-image attempt 10](https://github.com/nblfrommars/ci-sandbox/actions/runs/45483547344/attempts/10) pass lúc 21:02 giờ Việt Nam và đã lưu PostgreSQL, với 0 lượt Orchestrator. Khi [Playwright attempt 2](https://github.com/nblfrommars/ci-sandbox/actions/runs/45483547182/attempts/2) pass lúc 21:04 cho cùng SHA `7bfeca3…`, CFA ghi `START_DEPLOY` cho build-image attempt 10 và đi tới `PROMOTE_PENDING`. Phát lại delivery build-image với body và chữ ký gốc trả HTTP 202. Worker đã xử lý lại bản ghi `pipeline_run`. PostgreSQL vẫn có đúng một lượt Orchestrator và một `START_DEPLOY`.
+- [x] Thêm migration V6 để lưu khoảng `before` → `after` từ webhook `push` có chữ ký. CFA lưu kết quả CI trước khi lọc và kiểm tra lại nếu webhook `push` tới sau hai workflow. Bộ lọc dùng GitHub Compare cho toàn bộ khoảng push, bỏ qua `ai/tests-*` và thay đổi chỉ trong `ai-generated/`. Rename xét cả hai đường dẫn. Nếu thiếu khoảng SHA, có nhiều SHA gốc xung đột, hoặc Compare thiếu dữ liệu, CFA ghi lý do vào `orchestrator_gate_check` và dừng. Maven pass 44/44 với PostgreSQL thật, webhook ký bằng fixture và phản hồi Compare giả lập.
+- [x] Bật **Push** trên GitHub App, giữ **Workflow run** và nạp migration V6. Push thật `0667288` trên nhánh tạm chỉ thêm một spec trong `ai-generated/`. [Playwright](https://github.com/nblfrommars/ci-sandbox/actions/runs/46437390370) và [build-image](https://github.com/nblfrommars/ci-sandbox/actions/runs/46437390215) đều pass. CFA lưu cả hai kết quả, ghi `GENERATED_TESTS_ONLY` và không tạo lượt Orchestrator.
+- [x] Push thật `fb1ea1e` trên cùng nhánh tạm có thay đổi trong `app/src/App.tsx`. [Playwright](https://github.com/nblfrommars/ci-sandbox/actions/runs/46437706714) và [build-image](https://github.com/nblfrommars/ci-sandbox/actions/runs/46437706899) đều pass. CFA ghi đúng một `START_DEPLOY`, deploy image theo SHA, rồi ghi `TEST_PASSED` và `PROMOTE_PENDING`. Nhánh tạm đã xóa sau khi kiểm thử. Workflow tạm chỉ publish tag SHA.
+- [x] Mở [PR test #10](https://github.com/nblfrommars/ci-sandbox/pull/10) qua endpoint nội bộ của CFA từ `ai/tests-v6-smoke-1130`, chỉ thêm một spec trong `ai-generated/`. [Playwright run 46438916322](https://github.com/nblfrommars/ci-sandbox/actions/runs/46438916322) pass, webhook `completed` trả HTTP 202 và PostgreSQL lưu `pull_request / success` cho PR #10. Số lượt Orchestrator và bản ghi kiểm tra deploy đều bằng 0. Đã đóng PR và xóa nhánh tạm.
+- [x] Tái sử dụng GitHub Compare để truyền `head_sha`, `changed_files` và `diff_summary` vào task Test Agent. Tóm tắt chứa đường dẫn, trạng thái và số dòng thêm/xóa, ưu tiên file app và giới hạn ở 12 file. Lọc tên đường dẫn có dấu hiệu nhạy cảm. Nội dung patch không đi vào prompt. Test chỉ được gọi sau khi Deploy xác nhận đúng image SHA và `healthy`, nếu thiếu hoặc sai thì audit `staging_sha_unverified` và chuyển `NEEDS_HUMAN`. Maven pass 49/49, gồm kiểm thử dữ liệu tới stdin của OpenClaw giả lập.
+- [x] Kiểm thử OpenClaw thật trên nhánh tạm với nút **Reset** ở commit `205417a`. [Playwright CI](https://github.com/nblfrommars/ci-sandbox/actions/runs/46442128658) và [build-image](https://github.com/nblfrommars/ci-sandbox/actions/runs/46442128946) đều pass. CFA chuyển đúng `head_sha`, `app/src/App.tsx`, `app/src/CounterResetButton.tsx` và tóm tắt `modified +2/-0`, `added +3/-0` cho Test Agent. Ca demo cung cấp thêm snapshot trợ năng lấy trực tiếp bằng Playwright vì Playwright MCP chưa đăng ký. Agent tự viết spec tăng bộ đếm lên `1`, bấm **Reset** và xác nhận về `0`. Audit ghi `TEST_PASSED → PROMOTE_PENDING`. Chạy lại nguyên spec trên image mới được `1 passed (3.4s)`. Đối chứng trên image cũ thiếu Reset ra `1 failed`. Đã xóa nhánh và spec tạm, khôi phục staging về `7bfeca3`, xác nhận các spec local có sẵn giữ nguyên.
+- [x] Kiểm tra lại ca Reset với Playwright MCP trong [build-image run 46442128946, attempt 2](https://github.com/nblfrommars/ci-sandbox/actions/runs/46442128946/attempts/2). Trace cho thấy Test Agent gọi `browser_navigate`, `browser_snapshot`, `write_test` và `run_tests`. Spec do agent sinh dùng `page.goto('/')` với `baseURL` của Playwright, bấm **Reset** và xác nhận bộ đếm về `0`. Chạy lại spec độc lập được `1 passed (4.0s)`.
+- [x] Xác minh audit của ca Reset với Playwright MCP. Attempt 2 ghi `TEST_NEEDS_HUMAN:invalid_reply` vì agent trả `output` kiểu boolean và đặt `passed` ngoài `output`. Sau khi sửa prompt và playbook để nêu rõ JSON contract, [attempt 3](https://github.com/nblfrommars/ci-sandbox/actions/runs/46442128946/attempts/3) nhận webhook HTTP 202, deploy đúng SHA `205417a` và Test Agent tự đọc snapshot, sinh spec rồi chạy Playwright. CFA ghi `TEST_PASSED → PROMOTE_PENDING` kèm đường dẫn spec và đã gửi yêu cầu duyệt thử nghiệm qua Telegram. Maven pass 49/49. Đã xóa đúng spec tạm, đưa staging về image `7bfeca3` và khôi phục CFA theo dõi nhánh `main`.
+- [ ] Truyền `url`/`health` từ Deploy và danh sách test hiện có sang Test. Xác minh Test dùng đúng URL và tránh sinh trùng. Triage nhận SHA, tên test, `test_path`, output cuối đã rút gọn và artifact nếu có.
 
 ### 3. Hoàn thiện STALE_TEST và APP_BUG mặc định
 

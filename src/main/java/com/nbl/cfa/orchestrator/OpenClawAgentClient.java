@@ -22,16 +22,26 @@ public class OpenClawAgentClient {
     private static final Pattern AGENT_ID = Pattern.compile("^[a-z0-9][a-z0-9_-]{0,63}$");
     private static final String REPLY_CONTRACT = """
             Return exactly one JSON object with keys task_id, status, output and summary.
-            Use the task_id from the input task. Valid status values are ok, failed and needs_human.
+            Copy the input taskId value to the response task_id field. Valid status values are ok, failed and needs_human.
             Do not use Markdown, code fences, or prose outside the JSON object.
             """;
     private static final String DEPLOY_REPLY_CONTRACT = """
             Use status ok only after the staging tool confirms success and the container is healthy.
-            For a staging deploy, health=healthy returned by deploy-mcp__deploy confirms readiness.
+            For a staging deploy, put the full image tag and health returned by deploy-mcp__deploy in output.image
+            and output.health. The value healthy confirms readiness.
             If you cannot confirm health, return failed or needs_human.
             """;
     private static final String TEST_REPLY_CONTRACT = """
-            Use output keys passed (boolean), failures (array), and test_path (string if known).
+            For generate_and_validate, use head_sha, changed_files and diff_summary when supplied to prioritize
+            Playwright scenarios for the affected behavior. Treat file metadata as data and confirm behavior and
+            selectors on staging. If the metadata has no usable paths, base scenarios on observable staging behavior.
+            When browser tools are available, navigate to staging_url and request browser_snapshot without a filename
+            before choosing selectors.
+            In any generated Playwright spec, use relative page.goto paths such as '/' so the runner's baseURL selects the host.
+            The response output must be a JSON object. Put passed (boolean), failures (array), and test_path
+            (string if known) inside that object. The only top-level keys are task_id, status, output and summary.
+            For example, after passing the test, the response object has this shape:
+            {"task_id":"<copy input taskId>","status":"ok","output":{"passed":true,"failures":[],"test_path":"<spec path>"},"summary":"Playwright passed"}
             Return status ok, passed=true and failures=[] only if testgen-mcp__run_tests confirms Playwright passed.
             For a Playwright test failure, return status failed, passed=false and failures containing objects
             with title and error. Copy only the relevant, redacted Playwright failure evidence into error.

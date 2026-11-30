@@ -185,7 +185,7 @@ Quyền được **ép ở cấp cấu hình** (mỗi agent chỉ được nối
 | Agent  | MCP server                       | Tool                                                                                          |
 | ------ | -------------------------------- | --------------------------------------------------------------------------------------------- |
 | Deploy | `deploy-mcp`                     | `deploy` (chỉ `staging`), `health_check`, `rollback`                                          |
-| Test   | `playwright-mcp` + `testgen-mcp` | `browser_*`, `write_test` (chỉ ghi vào `e2e/tests/ai-generated/*.ts`), `run_tests`, `open_pr` |
+| Test   | `playwright-mcp` + `testgen-mcp` | `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_close`, `write_test` (chỉ ghi vào `e2e/tests/ai-generated/*.ts`), `run_tests`, `open_pr` |
 | Triage | `readonly-mcp`                   | `get_build_status`, `get_logs` (chỉ đọc)                                                      |
 | Analyzer | `readonly-mcp` | Đọc trạng thái, log CI và bằng chứng deploy đã lọc trong phạm vi repo/run |
 | Fix | Công cụ sửa code giới hạn theo repo, cần triển khai | Đọc ngữ cảnh, ghi file allowlist trong branch `ai/fix-*`, mở/cập nhật PR |
@@ -259,6 +259,7 @@ workflow_run.completed → lưu PostgreSQL
 - CFA xác thực webhook, lưu kết quả workflow theo repo/run/attempt và chỉ sau đó quyết định kích hoạt. Luồng chính cần `push` trên nhánh đích trong registry, Playwright CI thành công và build/push image GHCR thành công cho cùng `head_sha`. Khi webhook đến khác thứ tự, đợi đủ kết quả. Delivery lặp chỉ cập nhật hoặc tiếp tục lượt đã có.
 - Bỏ kích hoạt deploy/sinh test với nhánh `ai/tests-*` hoặc danh sách thay đổi khác rỗng mà mọi file đều thuộc vùng `ai-generated/` của repo. PR test vẫn chạy GitHub Actions và CFA vẫn lưu kết quả. Với push nhiều commit, lấy diff từ SHA trước push tới `head_sha`. Xét cả đường dẫn cũ và mới khi rename. Khi thiếu hoặc không lấy đủ danh sách file, ghi lý do trong audit và dừng chờ xác minh phạm vi thay đổi.
 - Orchestrator lấy `changed_files` và `diff_summary` có giới hạn từ GitHub API theo SHA, lọc dữ liệu nhạy cảm trước khi đưa cho agent. Webhook CI của `ai/fix-*` dùng để tiếp tục lượt sửa khớp theo mục 5.4. CI fail lưu log và phân loại để báo cáo. Lỗi CI của PR sửa đã liên kết sẽ được ghi vào vòng sửa đang chờ.
+- Từ V6, CFA lấy khoảng commit của mỗi push qua webhook Push đã xác thực. Cần đăng ký thêm Push cho GitHub App cùng Workflow run, dùng quyền Contents read hiện có. Nếu dữ liệu push hoặc kết quả Compare chưa đủ, CFA ghi lý do vào orchestrator_gate_check và chờ xác minh trước khi gọi agent.
 
 ### 5.1 Hợp đồng JSON giữa Orchestrator và agent
 
@@ -293,6 +294,7 @@ Output của Triage: `{"verdict": "APP_BUG|STALE_TEST|needs_human", "reason": ".
 
 - Orchestrator giữ vòng `test → triage → heal → test` trên đúng image staging. Mỗi lần heal chỉ sửa file trong `ai-generated/` và giữ mục đích kiểm thử. Chỉ heal tiếp khi verdict vẫn là `STALE_TEST`. Tối đa 3 lần heal cho cùng lượt xử lý. Nếu verdict đổi, theo nhánh mới. Nếu hết vòng mà test vẫn lỗi thời, ghi audit, báo Telegram và chuyển `NEEDS_HUMAN`.
 - Khi bản sửa chạy pass, Test Agent push qua tool giới hạn lên `ai/tests-*`, mở hoặc cập nhật PR và để GitHub Actions kiểm tra. Người review duyệt và merge PR. Kết quả heal và yêu cầu duyệt production được ghi theo từng bước. Production chỉ được promote sau phê duyệt Telegram gắn với đúng image/SHA đã xác minh.
+- Cổng Telegram hiện tắt mặc định và giới hạn ở repo demo được cấu hình. CFA tạo yêu cầu chỉ khi Playwright pass và Deploy báo healthy cho đúng image GHCR được yêu cầu. Mỗi yêu cầu lưu repo, run, image, chat ID, Telegram user ID của reviewer và hạn duyệt. Chỉ reviewer đúng ID trong đúng chat được ghi quyết định một lần. Approve chuyển sang PROMOTE_APPROVED. Reject hoặc hết hạn chuyển NEEDS_HUMAN. Triển khai production là bước riêng sau phê duyệt.
 
 ### 5.4 Fix Agent theo repo [ĐÃ CHỐT]
 

@@ -2,6 +2,7 @@ package com.nbl.cfa.orchestrator;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 import org.springframework.stereotype.Service;
 
@@ -27,7 +28,7 @@ public class OrchestratorCoordinator {
         this.jsonMapper = jsonMapper;
     }
 
-    public OrchestratorContext start(AgentTask task, String repoFullName,
+    public Optional<OrchestratorContext> startIfAbsent(AgentTask task, String repoFullName,
                                      Long githubRunId, Integer runAttempt,
                                      String llmProfile, String llmModel) {
         Objects.requireNonNull(task, "task không được null");
@@ -35,9 +36,9 @@ public class OrchestratorCoordinator {
             throw new IllegalArgumentException("repoFullName không được rỗng");
         }
         OrchestratorRun run = stateMachine.initial(task.taskId());
-        long auditRunId = auditStore.createRun(task.taskId(), repoFullName,
-                githubRunId, runAttempt, run.state(), llmProfile, llmModel);
-        return new OrchestratorContext(auditRunId, run);
+        return auditStore.createRunIfAbsent(task.taskId(), repoFullName,
+                githubRunId, runAttempt, run.state(), llmProfile, llmModel)
+                .map(auditRunId -> new OrchestratorContext(auditRunId, run));
     }
 
     public OrchestratorContext transition(OrchestratorContext context,

@@ -57,6 +57,7 @@ cfa:
   orchestrator:
     enabled: ${CFA_ORCHESTRATOR_ENABLED:false}
     image-workflow-path: ${CFA_ORCHESTRATOR_IMAGE_WORKFLOW_PATH:.github/workflows/build-image.yml}
+    playwright-workflow-path: ${CFA_ORCHESTRATOR_PLAYWRIGHT_WORKFLOW_PATH:.github/workflows/playwright.yml}
     demo-repo: ${CFA_ORCHESTRATOR_DEMO_REPO:nblfrommars/ci-sandbox}
     repos:
       file: ${CFA_REPOS_FILE:config/repos.yml}
@@ -69,5 +70,6 @@ cfa:
   telegram:
     enabled: ${CFA_TELEGRAM_ENABLED:false}
     bot-token: ${TELEGRAM_BOT_TOKEN:}
-    chat-id: ${TELEGRAM_CHAT_ID:}
+    chat-id: ${TELEGRAM_CHAT_ID:0}
+    reviewer-id: ${TELEGRAM_REVIEWER_ID:0}
     approval-timeout-minutes: ${TELEGRAM_APPROVAL_TIMEOUT_MINUTES:30}

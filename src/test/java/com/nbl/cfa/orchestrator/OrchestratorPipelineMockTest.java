@@ -1,6 +1,7 @@
 package com.nbl.cfa.orchestrator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockitoAnnotations;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -31,7 +33,6 @@ class OrchestratorPipelineMockTest {
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
-        when(auditStore.createRun(any(), any(), any(), any(), any(), any(), any())).thenReturn(7L);
         OrchestratorCoordinator coordinator = new OrchestratorCoordinator(agentClient,
                 new OrchestratorStateMachine(), auditStore, jsonMapper);
         pipeline = new OrchestratorPipeline(coordinator);
@@ -39,17 +40,74 @@ class OrchestratorPipelineMockTest {
 
     @Test
     void mockPassBranchEndsAtPromotionPending() {
-        when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", "{}"));
+        String sha = "a".repeat(40);
+        String image = "ghcr.io/nblfrommars/ci-sandbox:sha-" + sha;
+        when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", """
+                {"output":{"image":"%s","health":"healthy"}}
+                """.formatted(image)));
         when(agentClient.call(eq("test"), any())).thenReturn(testReply("run-test", true));
 
-        OrchestratorContext result = pipeline.run(initial(), task("deploy"), task("test"),
+        AgentTask test = new AgentTask("run-test", "test", Map.of("head_sha", sha,
+                "changed_files", java.util.List.of("app/src/App.tsx"), "diff_summary", "Modified the app"));
+        OrchestratorContext result = pipeline.run(initial(), new AgentTask("run-deploy", "deploy", Map.of("tag", image)), test,
                 task("triage"), new AgentTask("run-rollback", "deploy", Map.of("action", "rollback")),
                 new AgentTask("run-heal", "test", Map.of("action", "heal")));
 
         assertEquals(OrchestratorState.PROMOTE_PENDING, result.run().state());
         verify(auditStore).recordTransition(eq(7L), eq(OrchestratorState.TESTING), eq(OrchestratorEvent.TEST_PASSED),
                 eq(OrchestratorState.PROMOTE_PENDING), eq("test"), eq("ok"), any());
+        verify(agentClient).call("test", test);
         verify(agentClient, never()).call(eq("triage"), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void onlyBindsApprovalToTheMatchingHealthyDeployment(boolean matchingImage) {
+        String image = "ghcr.io/nblfrommars/ci-sandbox:sha-" + "a".repeat(40);
+        String reported = matchingImage ? image : image.replace("a".repeat(40), "b".repeat(40));
+        when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", """
+                {"output":{"image":"%s","health":"healthy"}}
+                """.formatted(reported)));
+        JsonNode testPayload = testReply("run-test", true).payload();
+        ((tools.jackson.databind.node.ObjectNode) testPayload).put("tested_image", "agent supplied image");
+        when(agentClient.call(eq("test"), any())).thenReturn(new AgentInvocationResult("test", false, 0, testPayload, ""));
+
+        pipeline.run(initial(), new AgentTask("run-deploy", "deploy", Map.of("tag", image)), task("test"),
+                task("triage"), task("deploy"), task("test"));
+
+        ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
+        verify(auditStore).recordTransition(eq(7L), eq(OrchestratorState.TESTING), eq(OrchestratorEvent.TEST_PASSED),
+                eq(OrchestratorState.PROMOTE_PENDING), eq("test"), eq("ok"), json.capture());
+        JsonNode tested = jsonMapper.readTree(json.getValue());
+        if (matchingImage) {
+            assertEquals(image, tested.path("tested_image").asText());
+        } else {
+            assertFalse(tested.has("tested_image"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"wrong-image", "unhealthy", "missing-image"})
+    void doesNotCallContextualTestWhenStagingCannotBeVerified(String deployment) {
+        String sha = "a".repeat(40);
+        String image = "ghcr.io/nblfrommars/ci-sandbox:sha-" + sha;
+        String reported = switch (deployment) {
+            case "wrong-image" -> image.replace(sha, "b".repeat(40));
+            case "missing-image" -> "";
+            default -> image;
+        };
+        when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", """
+                {"output":{"image":"%s","health":"%s"}}
+                """.formatted(reported, "unhealthy".equals(deployment) ? "unhealthy" : "healthy")));
+        AgentTask testTask = new AgentTask("run-test", "test", Map.of("head_sha", sha));
+        OrchestratorContext result = pipeline.run(initial(),
+                new AgentTask("run-deploy", "deploy", Map.of("tag", image)), testTask,
+                task("triage"), task("deploy"), task("test"));
+
+        assertEquals(OrchestratorState.NEEDS_HUMAN, result.run().state());
+        verify(agentClient, never()).call(eq("test"), any());
+        verify(auditStore).recordTransition(7L, OrchestratorState.TESTING, OrchestratorEvent.TEST_NEEDS_HUMAN,
+                OrchestratorState.NEEDS_HUMAN, "test", "staging_sha_unverified", "{}");
     }
 
     @Test

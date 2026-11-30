@@ -38,6 +38,7 @@ secrets/
 *.pem
 deploy/.staging-state.json
 .venv/
+.openclaw-cache/
 test-results/
 __pycache__/
 *.pyc

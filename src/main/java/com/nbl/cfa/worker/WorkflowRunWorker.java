@@ -7,6 +7,7 @@ import com.nbl.cfa.messaging.RabbitConfig;
 import com.nbl.cfa.persistence.PipelineStore;
 import com.nbl.cfa.orchestrator.WorkflowRunOrchestratorTrigger;
 import com.nbl.cfa.webhook.WorkflowRunMessage;
+import com.nbl.cfa.webhook.PushMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -43,7 +44,18 @@ public class WorkflowRunWorker {
     @RabbitListener(queues = RabbitConfig.WORKFLOW_RUN_QUEUE)
     public void handle(String payload) {
         try {
-            process(jsonMapper.readValue(payload, WorkflowRunMessage.class));
+            var message = jsonMapper.readTree(payload);
+            if (message.has("push")) {
+                PushMessage push = jsonMapper.treeToValue(message.path("push"), PushMessage.class);
+                long projectId = store.upsertProject(push.repoFullName(), push.installationId());
+                store.upsertPush(projectId, push);
+                WorkflowRunOrchestratorTrigger trigger = orchestratorTrigger.getIfAvailable();
+                if (trigger != null) {
+                    trigger.handlePush(push);
+                }
+            } else {
+                process(jsonMapper.treeToValue(message, WorkflowRunMessage.class));
+            }
         } catch (Exception e) {
             log.error("Xử lý message workflow_run thất bại", e);
             // Không requeue để tránh vòng lặp vô hạn; sau này nên thêm dead-letter queue.

@@ -36,8 +36,9 @@ public class OrchestratorStateMachine {
                 OrchestratorEvent.HEAL_SUCCEEDED, OrchestratorState.TESTING,
                 OrchestratorEvent.HEAL_FAILED, OrchestratorState.NEEDS_HUMAN));
         table.put(OrchestratorState.PROMOTE_PENDING, Map.of(
-                OrchestratorEvent.PROMOTION_APPROVED, OrchestratorState.COMPLETED,
-                OrchestratorEvent.PROMOTION_REJECTED, OrchestratorState.NEEDS_HUMAN));
+                OrchestratorEvent.PROMOTION_APPROVED, OrchestratorState.PROMOTE_APPROVED,
+                OrchestratorEvent.PROMOTION_REJECTED, OrchestratorState.NEEDS_HUMAN,
+                OrchestratorEvent.PROMOTION_EXPIRED, OrchestratorState.NEEDS_HUMAN));
         this.transitions = Map.copyOf(table);
     }
 

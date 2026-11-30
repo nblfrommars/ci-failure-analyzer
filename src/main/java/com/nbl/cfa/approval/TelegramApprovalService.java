@@ -1,71 +1,119 @@
 package com.nbl.cfa.approval;
 
-import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+import com.nbl.cfa.orchestrator.OrchestratorContext;
+import com.nbl.cfa.orchestrator.OrchestratorCoordinator;
+import com.nbl.cfa.orchestrator.OrchestratorEvent;
+import com.nbl.cfa.orchestrator.OrchestratorRun;
+import com.nbl.cfa.orchestrator.OrchestratorState;
 
 @Service
-@ConditionalOnBean(TelegramClient.class)
+@ConditionalOnProperty(name = "cfa.telegram.enabled", havingValue = "true")
 public class TelegramApprovalService {
 
+    private final TelegramApprovalStore store;
     private final TelegramClient telegram;
-    private final String chatId;
-    private final Duration timeout;
-    private final Clock clock;
-    private final Map<String, PendingApproval> pending = new ConcurrentHashMap<>();
+    private final OrchestratorCoordinator coordinator;
+    private final JsonMapper jsonMapper;
+    private final String repo;
+    private final long chatId;
+    private final long reviewerId;
+    private final long timeoutMinutes;
 
-    public TelegramApprovalService(TelegramClient telegram,
-                                   @Value("${cfa.telegram.chat-id:}") String chatId,
+    public TelegramApprovalService(TelegramApprovalStore store, TelegramClient telegram,
+                                   OrchestratorCoordinator coordinator, JsonMapper jsonMapper,
+                                   @Value("${cfa.orchestrator.demo-repo}") String repo,
+                                   @Value("${cfa.telegram.chat-id:0}") long chatId,
+                                   @Value("${cfa.telegram.reviewer-id:0}") long reviewerId,
                                    @Value("${cfa.telegram.approval-timeout-minutes:30}") long timeoutMinutes) {
-        this(telegram, chatId, timeoutMinutes, Clock.systemUTC());
-    }
-
-    TelegramApprovalService(TelegramClient telegram, String chatId, long timeoutMinutes, Clock clock) {
+        if (chatId == 0 || reviewerId <= 0) {
+            throw new IllegalArgumentException("Đặt TELEGRAM_CHAT_ID và TELEGRAM_REVIEWER_ID khi bật Telegram approval");
+        }
         if (timeoutMinutes < 1 || timeoutMinutes > 1440) {
             throw new IllegalArgumentException("Telegram approval timeout phải trong khoảng 1..1440 phút");
         }
+        this.store = store;
         this.telegram = telegram;
+        this.coordinator = coordinator;
+        this.jsonMapper = jsonMapper;
+        this.repo = repo;
         this.chatId = chatId;
-        this.timeout = Duration.ofMinutes(timeoutMinutes);
-        this.clock = clock;
+        this.reviewerId = reviewerId;
+        this.timeoutMinutes = timeoutMinutes;
     }
 
-    public void requestApproval(String taskId, String repo, String summary) {
-        Instant expiresAt = Instant.now(clock).plus(timeout);
-        pending.put(taskId, new PendingApproval(repo, expiresAt));
-        telegram.sendMessage(chatId, "Promote production?\nTask: " + taskId
-                + "\nRepo: " + repo + "\n" + summary
-                + "\nApprove: /approve " + taskId
-                + "\nReject: /reject " + taskId);
+    void sendPendingRequest() {
+        store.enqueue(repo, chatId, reviewerId, timeoutMinutes);
+        store.reserveNotification(repo, chatId, reviewerId).ifPresent(request -> {
+            telegram.sendApproval(chatId, "Duyệt image đã kiểm thử trên staging?"
+                    + "\nRepo: " + request.repo() + "\nRun: " + request.taskId()
+                    + "\nImage: " + request.image() + "\nHết hạn: " + request.expiresAt().toInstant(), request.id());
+            store.markNotified(request.id());
+        });
     }
 
-    public ApprovalDecision handleCommand(String command, String taskId) {
-        PendingApproval request = pending.get(taskId);
-        if (request == null) {
-            return ApprovalDecision.UNKNOWN;
-        }
-        if (!Instant.now(clock).isBefore(request.expiresAt())) {
-            pending.remove(taskId);
-            return ApprovalDecision.EXPIRED;
-        }
-        if ("/approve".equalsIgnoreCase(command)) {
-            pending.remove(taskId);
-            return ApprovalDecision.APPROVED;
-        }
-        if ("/reject".equalsIgnoreCase(command)) {
-            pending.remove(taskId);
-            return ApprovalDecision.REJECTED;
-        }
-        return ApprovalDecision.UNKNOWN;
+    @Transactional
+    public void expirePending() {
+        store.expire(repo).forEach(request -> audit(request, Decision.EXPIRED, null));
     }
 
-    public enum ApprovalDecision { APPROVED, REJECTED, EXPIRED, UNKNOWN }
+    @Transactional
+    public String handle(TelegramClient.Update update) {
+        if (update.chatId() != chatId || update.reviewerId() != reviewerId) {
+            return "Em không có quyền duyệt yêu cầu này.";
+        }
+        String[] fields = update.data().split(":", 2);
+        if (fields.length != 2 || fields[1].length() != 36) {
+            return "Yêu cầu không hợp lệ.";
+        }
+        Decision decision = switch (fields[0]) {
+            case "approve" -> Decision.APPROVED;
+            case "reject" -> Decision.REJECTED;
+            default -> null;
+        };
+        if (decision == null) {
+            return "Yêu cầu không hợp lệ.";
+        }
+        UUID id;
+        try {
+            id = UUID.fromString(fields[1]);
+        } catch (IllegalArgumentException e) {
+            return "Yêu cầu không hợp lệ.";
+        }
+        return store.decide(id, repo, chatId, reviewerId, decision.name()).map(request -> {
+            audit(request, decision, reviewerId);
+            return decision == Decision.APPROVED ? "Đã ghi nhận duyệt image." : "Đã ghi nhận từ chối.";
+        }).orElse("Yêu cầu đã hết hạn, đã xử lý hoặc không tồn tại.");
+    }
 
-    private record PendingApproval(String repo, Instant expiresAt) {
+    private void audit(TelegramApprovalStore.Request request, Decision decision, Long actor) {
+        ObjectNode payload = jsonMapper.createObjectNode()
+                .put("approval_id", request.id().toString())
+                .put("repo", request.repo())
+                .put("image", request.image());
+        if (actor != null) {
+            payload.put("reviewer_id", actor.longValue());
+        }
+        var context = new OrchestratorContext(request.runId(),
+                new OrchestratorRun(request.taskId(), OrchestratorState.PROMOTE_PENDING));
+        coordinator.transition(context, decision.event, null, decision.name().toLowerCase(java.util.Locale.ROOT), payload);
+    }
+
+    private enum Decision {
+        APPROVED(OrchestratorEvent.PROMOTION_APPROVED),
+        REJECTED(OrchestratorEvent.PROMOTION_REJECTED),
+        EXPIRED(OrchestratorEvent.PROMOTION_EXPIRED);
+
+        private final OrchestratorEvent event;
+
+        Decision(OrchestratorEvent event) {
+            this.event = event;
+        }
     }
 }

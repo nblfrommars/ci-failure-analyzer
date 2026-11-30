@@ -4,6 +4,10 @@
       test: {
         tools: {
           allow: [
+            "playwright-mcp__browser_navigate",
+            "playwright-mcp__browser_snapshot",
+            "playwright-mcp__browser_click",
+            "playwright-mcp__browser_close",
             "testgen-mcp__write_test",
             "testgen-mcp__run_tests",
             "testgen-mcp__open_pr",

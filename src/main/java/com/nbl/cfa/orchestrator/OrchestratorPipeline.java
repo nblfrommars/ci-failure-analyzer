@@ -7,6 +7,7 @@ import java.util.Set;
 
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 @Service
 public class OrchestratorPipeline {
@@ -34,6 +35,12 @@ public class OrchestratorPipeline {
         if (context.run().state() != OrchestratorState.TESTING) {
             return context;
         }
+        String testedImage = verifiedImage(deployTask, deployStep.result().payload());
+        Object headSha = testTask.input() == null ? null : testTask.input().get("head_sha");
+        if (headSha != null && (testedImage == null || !testedImage.endsWith(":sha-" + headSha))) {
+            return coordinator.transition(context, OrchestratorEvent.TEST_NEEDS_HUMAN,
+                    "test", "staging_sha_unverified", null);
+        }
 
         AgentInvocationResult test;
         try {
@@ -53,7 +60,12 @@ public class OrchestratorPipeline {
             return coordinator.transition(context, OrchestratorEvent.TEST_NEEDS_HUMAN, "test", "invalid_reply", null);
         }
         if ("ok".equals(status) && output.path("passed").asBoolean() && failures.isEmpty()) {
-            return coordinator.transition(context, OrchestratorEvent.TEST_PASSED, "test", "ok", reply);
+            ObjectNode tested = ((ObjectNode) reply).deepCopy();
+            tested.remove("tested_image");
+            if (testedImage != null) {
+                tested.put("tested_image", testedImage);
+            }
+            return coordinator.transition(context, OrchestratorEvent.TEST_PASSED, "test", "ok", tested);
         }
         if (!"failed".equals(status) || output.path("passed").asBoolean() || !hasTestFailures(failures)) {
             return coordinator.transition(context, OrchestratorEvent.TEST_NEEDS_HUMAN, "test", "invalid_reply", null);
@@ -67,6 +79,17 @@ public class OrchestratorPipeline {
         }
         AgentTask triageWithEvidence = new AgentTask(triageTask.taskId(), triageTask.task(), triageInput);
         return triage(context, triageWithEvidence, rollbackTask, healTask);
+    }
+
+    private String verifiedImage(AgentTask task, JsonNode payload) {
+        JsonNode deployment = payload.path("output");
+        String image = deployment.path("image").asText("");
+        if (image.matches("ghcr\\.io/[a-z0-9._-]+/[a-z0-9._/-]+:sha-[a-f0-9]{40}")
+                && task.input() != null && image.equals(task.input().get("tag"))
+                && "healthy".equals(deployment.path("health").asText())) {
+            return image;
+        }
+        return null;
     }
 
     private OrchestratorContext triage(OrchestratorContext context, AgentTask task,

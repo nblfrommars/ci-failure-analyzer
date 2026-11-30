@@ -1,5 +1,6 @@
 package com.nbl.cfa.orchestrator;
 
+import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,7 +15,7 @@ public class OrchestratorAuditStore {
         this.jdbc = jdbc;
     }
 
-    public long createRun(String taskId, String repoFullName, Long githubRunId,
+    public Optional<Long> createRunIfAbsent(String taskId, String repoFullName, Long githubRunId,
                           Integer runAttempt, OrchestratorState initialState,
                           String llmProfile, String llmModel) {
         return jdbc.sql("""
@@ -22,6 +23,7 @@ public class OrchestratorAuditStore {
                             (task_id, repo_full_name, github_run_id, run_attempt,
                              state, llm_profile, llm_model)
                         VALUES (:taskId, :repo, :runId, :attempt, :state, :profile, :model)
+                        ON CONFLICT (task_id) DO NOTHING
                         RETURNING id
                         """)
                 .param("taskId", taskId)
@@ -32,25 +34,29 @@ public class OrchestratorAuditStore {
                 .param("profile", llmProfile)
                 .param("model", llmModel)
                 .query(Long.class)
-                .single();
+                .optional();
     }
 
     @Transactional
     public void recordTransition(long runId, OrchestratorState fromState, OrchestratorEvent event,
                                  OrchestratorState toState, String agentId, String status, String payloadJson) {
-        updateState(runId, toState);
+        updateState(runId, fromState, toState);
         recordEvent(runId, fromState, event, toState, agentId, status, payloadJson);
     }
 
-    private void updateState(long runId, OrchestratorState state) {
-        jdbc.sql("""
+    private void updateState(long runId, OrchestratorState fromState, OrchestratorState state) {
+        int updated = jdbc.sql("""
                         UPDATE orchestrator_run
                            SET state = :state, updated_at = now()
-                         WHERE id = :id
+                         WHERE id = :id AND state = :fromState
                         """)
                 .param("state", state.name())
+                .param("fromState", fromState.name())
                 .param("id", runId)
                 .update();
+        if (updated != 1) {
+            throw new IllegalStateException("Trạng thái Orchestrator đã thay đổi: run " + runId);
+        }
     }
 
     private void recordEvent(long runId, OrchestratorState fromState,

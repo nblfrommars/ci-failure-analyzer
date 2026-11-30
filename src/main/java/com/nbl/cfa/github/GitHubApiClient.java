@@ -7,9 +7,13 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -19,6 +23,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class GitHubApiClient {
 
     private static final String API = "https://api.github.com";
+    private static final Set<String> FILE_STATUSES = Set.of("added", "removed", "modified", "renamed", "copied", "changed", "unchanged");
 
     private final GitHubAppAuth auth;
     private final JsonMapper jsonMapper;
@@ -30,6 +35,51 @@ public class GitHubApiClient {
     public GitHubApiClient(GitHubAppAuth auth, JsonMapper jsonMapper) {
         this.auth = auth;
         this.jsonMapper = jsonMapper;
+    }
+
+    public List<ChangedFile> compareFiles(long installationId, String repo, String before, String headSha) {
+        if (!repo.matches("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+                || !before.matches("[a-f0-9]{40}") || !headSha.matches("[a-f0-9]{40}")) {
+            throw new IllegalArgumentException("Repo hoặc SHA không hợp lệ cho GitHub compare");
+        }
+        String url = API + "/repos/" + repo + "/compare/" + before + "..." + headSha + "?per_page=1&page=1";
+        var response = send(authorizedGet(url, installationId).timeout(Duration.ofSeconds(20)).GET().build());
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("GitHub compare thất bại: HTTP " + response.statusCode());
+        }
+        return readComparison(response.body(), before);
+    }
+
+    List<ChangedFile> readComparison(String body, String before) {
+        JsonNode comparison = jsonMapper.readTree(body);
+        if (comparison == null || !before.equals(comparison.path("merge_base_commit").path("sha").asText())
+                || !("ahead".equals(comparison.path("status").asText())
+                || "identical".equals(comparison.path("status").asText()))) {
+            throw new IllegalStateException("GitHub compare không xác nhận before là tổ tiên của head");
+        }
+        JsonNode files = comparison.path("files");
+        // The compare endpoint returns at most 300 files, all on page 1.
+        if (!files.isArray() || files.size() >= 300) {
+            throw new IllegalStateException("GitHub compare có thể thiếu danh sách file");
+        }
+        List<ChangedFile> result = new ArrayList<>();
+        for (JsonNode file : files) {
+            String path = file.path("filename").asText("");
+            String previous = file.path("previous_filename").asText("");
+            String status = file.path("status").asText("");
+            if (!validPath(path) || !FILE_STATUSES.contains(status)
+                    || (("renamed".equals(status) || "copied".equals(status) || !previous.isEmpty()) && !validPath(previous))) {
+                throw new IllegalStateException("GitHub compare trả file thiếu thông tin");
+            }
+            result.add(new ChangedFile(path, previous, status,
+                    Math.max(0, file.path("additions").asInt(0)), Math.max(0, file.path("deletions").asInt(0))));
+        }
+        return List.copyOf(result);
+    }
+
+    private boolean validPath(String path) {
+        return !path.isBlank() && !path.contains("\\")
+                && java.util.Arrays.stream(path.split("/", -1)).noneMatch(part -> part.isEmpty() || part.equals(".") || part.equals(".."));
     }
 
     public List<Job> listJobs(long installationId, String repoFullName, long runId, int runAttempt) {
@@ -112,12 +162,14 @@ public class GitHubApiClient {
     }
 
     private HttpRequest authorized(String url, long installationId) {
+        return authorizedGet(url, installationId).GET().build();
+    }
+
+    private HttpRequest.Builder authorizedGet(String url, long installationId) {
         return HttpRequest.newBuilder(URI.create(url))
                 .header("Authorization", "Bearer " + auth.installationToken(installationId))
                 .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .GET()
-                .build();
+                .header("X-GitHub-Api-Version", "2022-11-28");
     }
 
     private HttpRequest authorizedPost(String url, long installationId, String body) {
@@ -151,6 +203,9 @@ public class GitHubApiClient {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Job(long id, String name, String conclusion) {
+    }
+
+    public record ChangedFile(String path, String previousPath, String status, int additions, int deletions) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

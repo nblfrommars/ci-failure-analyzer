@@ -9,6 +9,7 @@ public enum OrchestratorState {
     HEALING,
     NEEDS_HUMAN,
     PROMOTE_PENDING,
+    PROMOTE_APPROVED,
     COMPLETED,
     FAILED
 }

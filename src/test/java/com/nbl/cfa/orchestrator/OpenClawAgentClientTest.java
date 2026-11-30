@@ -74,11 +74,19 @@ class OpenClawAgentClientTest {
                 if errorlevel 1 exit /b 11
                 findstr /C:"testgen-mcp__run_tests confirms Playwright passed" "%~dp0prompt.txt" > nul
                 if errorlevel 1 exit /b 12
+                findstr /C:"app/src/Counter.tsx" "%~dp0prompt.txt" > nul
+                if errorlevel 1 exit /b 13
+                findstr /C:"relative page.goto paths" "%~dp0prompt.txt" > nul
+                if errorlevel 1 exit /b 14
+                findstr /C:"response output must be a JSON object" "%~dp0prompt.txt" > nul
+                if errorlevel 1 exit /b 15
                 echo {"status":"ok","result":{"payloads":[{"text":"{\\"task_id\\":\\"run-test\\",\\"status\\":\\"ok\\",\\"output\\":{\\"passed\\":true,\\"failures\\":[]},\\"summary\\":\\"Playwright passed\\"}"}]}}
                 """);
         OpenClawAgentClient client = new OpenClawAgentClient(fakeCli.toString(), 10, jsonMapper);
 
-        AgentInvocationResult result = client.call("test", new AgentTask("run-test", "test", Map.of()));
+        AgentInvocationResult result = client.call("test", new AgentTask("run-test", "test", Map.of(
+                "head_sha", "f".repeat(40), "changed_files", java.util.List.of("app/src/Counter.tsx"),
+                "diff_summary", "Modified counter component")));
 
         assertEquals(0, result.exitCode());
         assertNotNull(result.payload());

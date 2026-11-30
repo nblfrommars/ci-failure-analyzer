@@ -3,6 +3,7 @@ package com.nbl.cfa.webhook;
 import com.nbl.cfa.messaging.RabbitConfig;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.JsonNode;
 
 @RestController
 @RequestMapping("/webhooks")
@@ -46,6 +48,9 @@ public class GitHubWebhookController {
         }
         if ("ping".equals(event)) {
             return ResponseEntity.ok("pong");
+        }
+        if ("push".equals(event)) {
+            return receivePush(body);
         }
         if (!"workflow_run".equals(event)) {
             return ResponseEntity.accepted().body("ignored event");
@@ -89,6 +94,35 @@ public class GitHubWebhookController {
         log.info("Đã đưa vào hàng đợi: repo={} run={} attempt={} conclusion={}",
                 message.repoFullName(), message.runId(), message.runAttempt(), message.conclusion());
 
+        return ResponseEntity.accepted().body("queued");
+    }
+
+    private ResponseEntity<String> receivePush(byte[] body) {
+        JsonNode payload;
+        try {
+            payload = jsonMapper.readTree(body);
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body("invalid push payload");
+        }
+        if (payload == null || !payload.isObject()) {
+            return ResponseEntity.badRequest().body("invalid push payload");
+        }
+        String ref = payload.path("ref").asText("");
+        if (!ref.startsWith("refs/heads/") || payload.path("deleted").asBoolean(false)) {
+            return ResponseEntity.accepted().body("ignored ref");
+        }
+        String branch = ref.substring("refs/heads/".length());
+        String repo = payload.path("repository").path("full_name").asText("");
+        String before = payload.path("before").asText("");
+        String after = payload.path("after").asText("");
+        if (branch.isBlank() || branch.length() > 255 || !repo.matches("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+                || !before.matches("[0-9a-fA-F]{40}") || !after.matches("[0-9a-fA-F]{40}")) {
+            return ResponseEntity.badRequest().body("invalid push range");
+        }
+        long installationId = payload.path("installation").path("id").asLong();
+        var push = new PushMessage(repo, installationId > 0 ? installationId : null, branch,
+                before.toLowerCase(Locale.ROOT), after.toLowerCase(Locale.ROOT));
+        rabbitTemplate.convertAndSend(RabbitConfig.WORKFLOW_RUN_QUEUE, jsonMapper.writeValueAsString(new PushMessage.Queued(push)));
         return ResponseEntity.accepted().body("queued");
     }
 }
