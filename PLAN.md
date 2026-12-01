@@ -484,7 +484,7 @@ Thiết kế nằm ở [AGENTS.md](AGENTS.md), mục 5 và 8. Các mục sau c�
 - [x] PR #13 được review và merge tại commit `b59aa84` vào `cfa-fix-smoke-1201`. Đây là nhánh smoke, chưa phải `main`. Compare với `main` cho thấy nhánh smoke còn khác ở `.github/workflows/build-image.yml`, `.github/workflows/playwright.yml` và `app/src/App.tsx`; không coi lần merge này là phát hành thay đổi lên `main`.
 - [x] Kiểm thử nhánh deploy fail bằng `WorkflowRunGateIntegrationTest` và `FixEligibilityTest`: Maven pass 19/19. Ca `missing_config` chỉ trích dẫn `app/src/App.tsx:4` đi qua eligibility, Fix Agent nhận đúng dòng bằng chứng và mở draft PR fixture; log thiếu bằng chứng và `registry_auth` bị từ chối. `FixEligibilityTest` xác nhận `docker_daemon`, `registry_auth`, `registry_pull`, `provider_rate_limit`, `network_error`, thiếu/đa nghĩa đường dẫn không đủ điều kiện dù có đường dẫn allowlist.
 - [x] Xác minh webhook deploy fail thật audit `62`: Analyzer phân loại `registry_pull`, eligibility trả `deploy_cause_outside_repo_scope`, audit sang `NEEDS_HUMAN`; không mở Fix PR. CFA vẫn `UP`, staging giữ image baseline healthy.
-- [ ] Chạy live deploy failure thuộc mã nguồn qua Fix Agent trên `ci-sandbox`; cần push/merge thay đổi, kích hoạt webhook workflow thật và quan sát audit/PR. Mốc triển khai backend đã bắt đầu ngày 2026-12-02, xem cập nhật bên dưới.
+- [ ] Chạy live deploy failure thuộc mã nguồn qua Fix Agent trên `ci-sandbox`; PR #14 và CFA PR #1 đã mở, chờ review/merge để kích hoạt workflow thật và quan sát audit/PR.
 
 ## Cập nhật 2026-12-02 — backend health check cho ci-sandbox
 
@@ -494,4 +494,4 @@ Thiết kế nằm ở [AGENTS.md](AGENTS.md), mục 5 và 8. Các mục sau c�
 - [x] Khi Compose deploy không healthy, `deploy-mcp` lấy thêm log container để Analyzer nhận stack/evidence thay vì chỉ thông báo chung “unhealthy”.
 - [x] Thêm `app/backend/server.mjs` vào allowlist Fix Agent của `ci-sandbox`.
 - [x] Build image cục bộ bằng Docker; kiểm tra `/api/health` trả `healthy`, backend startup lỗi tạo log source evidence và health check chuyển `unhealthy` bằng hai container cô lập. Chưa kiểm tra GitHub Actions hoặc webhook thật.
-- [ ] Chạy end-to-end lỗi startup → Analyzer `healthcheck_failed` → eligibility → Fix Agent PR → CI → deploy/E2E. Cần publish thay đổi lên GitHub và workflow thật; các mục này chưa được xác minh.
+- [ ] Chạy end-to-end lỗi startup → Analyzer `healthcheck_failed` → eligibility → Fix Agent PR → CI → deploy/E2E. Hai PR đã publish; bước workflow/webhook thật vẫn chờ review/merge và chưa được xác minh.
