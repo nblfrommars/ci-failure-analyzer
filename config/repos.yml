@@ -11,6 +11,7 @@ repos:
       allowed_files:
         - app/src/App.tsx
         - app/src/App.css
+        - app/backend/server.mjs
     deploy:
       target: local-compose
       image_repository: ghcr.io/nblfrommars/ci-sandbox

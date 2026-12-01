@@ -82,6 +82,12 @@ def deploy(image: str) -> dict[str, Any]:
             return _deploy_failure(f"Could not start Docker Compose {args[0]}")
         output = (result.stdout + "\n" + result.stderr).strip()
         if result.returncode != 0:
+            if args[0] == "up":
+                logs = subprocess.run(
+                    ["docker", "compose", "-f", str(COMPOSE_FILE), "logs", "--no-color", "--tail=100", "ci-sandbox"],
+                    cwd=PROJECT_ROOT, env=env, capture_output=True, text=True, timeout=30, check=False,
+                )
+                output = (output + "\n" + logs.stdout + "\n" + logs.stderr).strip()
             return _deploy_failure(f"Docker Compose {args[0]} failed ({result.returncode})", output)
     _write_state({"current_image": image, "previous_image": previous})
     try:
