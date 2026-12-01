@@ -1,5 +1,6 @@
 package com.nbl.cfa.worker;
 
+import com.nbl.cfa.analyzer.FailureAnalysisStore;
 import com.nbl.cfa.classifier.ClassificationResult;
 import com.nbl.cfa.classifier.FailureClassifier;
 import com.nbl.cfa.github.GitHubApiClient;
@@ -8,6 +9,8 @@ import com.nbl.cfa.persistence.PipelineStore;
 import com.nbl.cfa.orchestrator.WorkflowRunOrchestratorTrigger;
 import com.nbl.cfa.webhook.WorkflowRunMessage;
 import com.nbl.cfa.webhook.PushMessage;
+import java.util.ArrayList;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -30,15 +33,18 @@ public class WorkflowRunWorker {
     private final GitHubApiClient github;
     private final FailureClassifier classifier;
     private final ObjectProvider<WorkflowRunOrchestratorTrigger> orchestratorTrigger;
+    private final FailureAnalysisStore analyses;
 
     public WorkflowRunWorker(JsonMapper jsonMapper, PipelineStore store,
                              GitHubApiClient github, FailureClassifier classifier,
-                             ObjectProvider<WorkflowRunOrchestratorTrigger> orchestratorTrigger) {
+                             ObjectProvider<WorkflowRunOrchestratorTrigger> orchestratorTrigger,
+                             FailureAnalysisStore analyses) {
         this.jsonMapper = jsonMapper;
         this.store = store;
         this.github = github;
         this.classifier = classifier;
         this.orchestratorTrigger = orchestratorTrigger;
+        this.analyses = analyses;
     }
 
     @RabbitListener(queues = RabbitConfig.WORKFLOW_RUN_QUEUE)
@@ -85,6 +91,7 @@ public class WorkflowRunWorker {
         }
 
         int saved = 0;
+        List<String> failureLogs = new ArrayList<>();
         for (GitHubApiClient.Job job : github.listJobs(
                 m.installationId(), m.repoFullName(), m.runId(), m.runAttempt())) {
             boolean jobFailed = "failure".equals(job.conclusion());
@@ -99,14 +106,20 @@ public class WorkflowRunWorker {
                 long jobFailureId = store.upsertJobFailure(pipelineRunId, job.id(), job.name(),
                         result.failedStep(), result.excerpt(), result.flaky());
                 saved++;
+                if (jobFailed) {
+                    failureLogs.add(result.excerpt());
+                }
                 classifyAndStore(jobFailureId, job, jobFailed, result);
             }
+        }
+        if (runFailed) {
+            analyses.enqueueCi(m.repoFullName(), pipelineRunId, failureLogs);
         }
         log.info("Run {} ({}): conclusion={}, đã lưu {} job (lỗi hoặc flaky)",
                 m.runId(), m.repoFullName(), m.conclusion(), saved);
     }
 
-    /** Phân loại bằng LLM. Lỗi ở bước này (ví dụ Ollama chưa chạy) không làm hỏng việc đã lưu ở trên. */
+    /** Giữ phân loại cấp job cho các báo cáo hiện có. */
     private void classifyAndStore(long jobFailureId, GitHubApiClient.Job job, boolean jobFailed,
                                   LogPreprocessor.Result result) {
         try {
@@ -117,7 +130,7 @@ public class WorkflowRunWorker {
             log.info("Job {}: error_type={} flaky={} evidenceInLog={}",
                     job.id(), c.errorType().value(), result.flaky(), c.evidenceInLog());
         } catch (Exception e) {
-            log.warn("Không phân loại được job {} (Ollama đã chạy chưa?): {}", job.id(), e.toString());
+            log.warn("Không phân loại được job {}: {}", job.id(), e.toString());
         }
     }
 }

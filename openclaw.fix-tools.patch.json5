@@ -1,0 +1,13 @@
+{
+  agents: {
+    entries: {
+      fix: {
+        skills: [],
+        tools: {
+          exec: { mode: "deny" },
+          deny: ["*"],
+        },
+      },
+    },
+  },
+}

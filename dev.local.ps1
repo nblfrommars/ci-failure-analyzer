@@ -58,7 +58,7 @@ if (-not $SkipDocker) {
 
 Write-Host "Spring Boot: http://127.0.0.1:8080"
 Write-Host "RabbitMQ: cfa_app@127.0.0.1:5672"
-$llmProfile = if ([string]::IsNullOrWhiteSpace($env:LLM_PROFILE)) { "local" } else { $env:LLM_PROFILE }
+$llmProfile = if ([string]::IsNullOrWhiteSpace($env:LLM_PROFILE)) { "cloud" } else { $env:LLM_PROFILE }
 Write-Host "LLM profile: $llmProfile"
 
 & mvn.cmd spring-boot:run

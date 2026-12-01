@@ -6,6 +6,11 @@ repos:
       triage: true
       deploy: true
       test: true
+      fix_agent_enabled: true
+    fix:
+      allowed_files:
+        - app/src/App.tsx
+        - app/src/App.css
     deploy:
       target: local-compose
       image_repository: ghcr.io/nblfrommars/ci-sandbox

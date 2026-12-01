@@ -1,5 +1,6 @@
 package com.nbl.cfa.github;
 
+import com.nbl.cfa.repo.RepoConfig;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.io.IOException;
 import java.net.URI;
@@ -11,6 +12,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -242,6 +244,218 @@ public class GitHubApiClient {
     public record TestPullRequest(String url, String branch) {
     }
 
+    public record FixTarget(RepoConfig repo, long auditId, String baseSha, String branch, String file) {
+        public FixTarget {
+            if (!repo.enabled() || !"cloud".equals(repo.llmProfile()) || auditId < 1
+                    || !repo.fix().allowsChange(branch, file) || !branch.equals("ai/fix-" + auditId)
+                    || baseSha == null || !baseSha.matches("[0-9a-f]{40}")
+                    || !repo.repoFullName().matches("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+                    || !repo.test().baseBranch().matches("[A-Za-z0-9_-][A-Za-z0-9_./-]*")
+                    || repo.test().baseBranch().contains("..")) {
+                throw new IllegalArgumentException("Fix target outside repository policy");
+            }
+        }
+    }
+
+    public record FixSource(String treeSha, String mode, String content) {}
+
+    public record FixPullRequest(long number, String url) {}
+
+    public FixSource readFixSource(long installation, FixTarget target) {
+        requireFixBase(installation, target);
+        return readFixSourceAt(installation, target, target.baseSha());
+    }
+
+    public FixSource readFixCandidate(long installation, FixTarget target, long pr, String sha) {
+        requireFixPullRequest(installation, target, pr, sha);
+        return readFixSourceAt(installation, target, sha);
+    }
+
+    private FixSource readFixSourceAt(long installation, FixTarget target, String commit) {
+        String tree = verifiedSha(readFixObject(installation, target, "/git/commits/" + commit)
+                .path("tree").path("sha"));
+        JsonNode listing = readFixObject(installation, target, "/git/trees/" + tree + "?recursive=1");
+        if (!listing.path("truncated").isBoolean() || listing.path("truncated").asBoolean()
+                || !listing.path("tree").isArray()) {
+            throw new IllegalStateException("Fix source tree is incomplete");
+        }
+        for (JsonNode entry : listing.path("tree")) {
+            if (!target.file().equals(entry.path("path").asText())) {
+                continue;
+            }
+            String mode = entry.path("mode").asText("");
+            if (!"blob".equals(entry.path("type").asText()) || !Set.of("100644", "100755").contains(mode)) {
+                throw new IllegalStateException("Fix source must be a regular file");
+            }
+            JsonNode blob = readFixObject(installation, target, "/git/blobs/" + verifiedSha(entry.path("sha")));
+            if (!"base64".equals(blob.path("encoding").asText()) || blob.path("size").asLong(-1) < 1
+                    || blob.path("size").asLong() > 16000) {
+                throw new IllegalStateException("Fix source is too large or unavailable");
+            }
+            String content = new String(Base64.getMimeDecoder().decode(blob.path("content").asText()),
+                    StandardCharsets.UTF_8);
+            if (content.isBlank() || content.contains("\u0000") || content.contains("\ufffd")) {
+                throw new IllegalStateException("Fix source is not UTF-8 text");
+            }
+            return new FixSource(tree, mode, content);
+        }
+        throw new IllegalStateException("Fix source not found at tested SHA");
+    }
+
+    public String prepareFixCommit(long installation, FixTarget target, FixSource source, String content) {
+        requireFixBase(installation, target);
+        return prepareFixCommit(installation, target, target.baseSha(), source, content);
+    }
+
+    public String prepareFixRetry(long installation, FixTarget target, long pr, String parent,
+                                  FixSource source, String content) {
+        requireFixPullRequest(installation, target, pr, parent);
+        return prepareFixCommit(installation, target, parent, source, content);
+    }
+
+    private String prepareFixCommit(long installation, FixTarget target, String parent, FixSource source, String content) {
+        if (!source.treeSha().matches("[0-9a-f]{40}") || !Set.of("100644", "100755").contains(source.mode())
+                || content.equals(source.content())) {
+            throw new IllegalArgumentException("Invalid fix tree or content");
+        }
+        String tree = verifiedSha(createFixObject(installation, target, "/git/trees", Map.of(
+                "base_tree", source.treeSha(), "tree", List.of(Map.of(
+                        "path", target.file(), "mode", source.mode(), "type", "blob", "content", content))))
+                .path("sha"));
+        String sha = verifiedSha(createFixObject(installation, target, "/git/commits", Map.of(
+                "message", "propose fix for audit " + target.auditId(), "tree", tree,
+                "parents", List.of(parent))).path("sha"));
+        verifyFixDiff(installation, target, sha, parent);
+        return sha;
+    }
+
+    public FixPullRequest publishFix(long installation, FixTarget target, String candidate) {
+        requireFixBase(installation, target);
+        verifyFixDiff(installation, target, candidate, target.baseSha());
+        String repo = target.repo().repoFullName();
+        String base = target.repo().test().baseBranch();
+        String branchSha = findRefSha(installation, repo, target.branch());
+        if (branchSha == null) {
+            createBranch(installation, repo, target.branch(), candidate);
+        }
+        if (!candidate.equals(findRefSha(installation, repo, target.branch()))) {
+            throw new IllegalStateException("Fix branch contains a different commit");
+        }
+        requireFixBase(installation, target);
+        String owner = repo.substring(0, repo.indexOf('/'));
+        JsonNode matches = readFixObject(installation, target, "/pulls?state=all&head="
+                + queryValue(owner + ":" + target.branch()) + "&base=" + queryValue(base));
+        if (!matches.isArray() || matches.size() > 1) {
+            throw new IllegalStateException("Ambiguous fix pull requests");
+        }
+        JsonNode pr = matches.isEmpty() ? createFixObject(installation, target, "/pulls", Map.of(
+                "title", "propose fix for audit " + target.auditId(), "head", target.branch(), "base", base,
+                "draft", true, "body", "CFA audit #" + target.auditId() + ". Proposed change for one allowlisted file.\n"
+                        + "Tested base SHA: " + target.baseSha() + "\nReview the proposal and CI before merging."))
+                : matches.get(0);
+        long number = pr.path("number").asLong(0);
+        String url = "https://github.com/" + repo + "/pull/" + number;
+        if (number < 1 || !"open".equals(pr.path("state").asText()) || !url.equals(pr.path("html_url").asText())
+                || !target.branch().equals(pr.path("head").path("ref").asText())
+                || !candidate.equals(pr.path("head").path("sha").asText())
+                || !repo.equalsIgnoreCase(pr.path("head").path("repo").path("full_name").asText())
+                || !base.equals(pr.path("base").path("ref").asText())
+                || !target.baseSha().equals(pr.path("base").path("sha").asText())) {
+            throw new IllegalStateException("Fix pull request is inconsistent with the verified target");
+        }
+        return new FixPullRequest(number, url);
+    }
+
+    private void requireFixBase(long installation, FixTarget target) {
+        if (!target.baseSha().equals(getRefSha(installation, target.repo().repoFullName(),
+                target.repo().test().baseBranch()))) {
+            throw new IllegalStateException("Fix base branch moved after the staging failure");
+        }
+    }
+
+    public void requireFixPullRequest(long installation, FixTarget target, long number, String sha) {
+        if (!fixPullRequestMatches(installation, target, number, sha)) {
+            throw new IllegalStateException("Draft PR no longer matches the recorded fix candidate");
+        }
+    }
+
+    public boolean fixPullRequestMatches(long installation, FixTarget target, long number, String sha) {
+        if (number < 1 || sha == null || !sha.matches("[0-9a-f]{40}")) {
+            return false;
+        }
+        requireFixBase(installation, target);
+        JsonNode pr = readFixObject(installation, target, "/pulls/" + number);
+        return pr.path("number").asLong() == number && "open".equals(pr.path("state").asText())
+                && pr.path("draft").asBoolean(false)
+                && target.branch().equals(pr.path("head").path("ref").asText())
+                && sha.equals(pr.path("head").path("sha").asText())
+                && target.repo().repoFullName().equalsIgnoreCase(pr.path("head").path("repo").path("full_name").asText())
+                && target.repo().test().baseBranch().equals(pr.path("base").path("ref").asText())
+                && target.baseSha().equals(pr.path("base").path("sha").asText())
+                && sha.equals(findRefSha(installation, target.repo().repoFullName(), target.branch()));
+    }
+
+    public void publishFixRetry(long installation, FixTarget target, long pr, String previous, String next) {
+        requireFixBase(installation, target);
+        verifyFixDiff(installation, target, next, previous);
+        if (!fixPullRequestMatches(installation, target, pr, next)) {
+            requireFixPullRequest(installation, target, pr, previous);
+            String url = API + "/repos/" + target.repo().repoFullName() + "/git/refs/heads/" + target.branch();
+            String body = jsonMapper.writeValueAsString(Map.of("sha", next, "force", false));
+            var response = send(authorizedWithBody(url, installation, body, "PATCH"));
+            if (response.statusCode() != 200) {
+                throw new IllegalStateException("GitHub rejected the fast-forward fix update");
+            }
+        }
+        // The PR view can lag right after a successful ref update. The ref and exact fast-forward were verified.
+        if (!next.equals(findRefSha(installation, target.repo().repoFullName(), target.branch()))) {
+            throw new IllegalStateException("GitHub did not confirm the new fix SHA");
+        }
+    }
+
+    private void verifyFixDiff(long installation, FixTarget target, String sha, String expectedParent) {
+        if (sha == null || !sha.matches("[0-9a-f]{40}")) {
+            throw new IllegalArgumentException("Invalid fix commit SHA");
+        }
+        JsonNode commit = readFixObject(installation, target, "/git/commits/" + sha);
+        JsonNode parents = commit.path("parents");
+        if (!parents.isArray() || parents.size() != 1 || !expectedParent.equals(parents.path(0).path("sha").asText())) {
+            throw new IllegalStateException("Fix commit must have the tested SHA as its only parent");
+        }
+        List<ChangedFile> files = compareFiles(installation, target.repo().repoFullName(), target.baseSha(), sha);
+        if (files.size() != 1 || !target.file().equals(files.getFirst().path())
+                || !"modified".equals(files.getFirst().status()) || !files.getFirst().previousPath().isEmpty()
+                || files.getFirst().additions() + files.getFirst().deletions() > 80) {
+            throw new IllegalStateException("Fix diff changes files outside its verified scope");
+        }
+    }
+
+    private JsonNode readFixObject(long installation, FixTarget target, String path) {
+        String url = API + "/repos/" + target.repo().repoFullName() + path;
+        var response = send(authorized(url, installation));
+        if (response.statusCode() != 200) {
+            throw new IllegalStateException("GitHub fix read failed: HTTP " + response.statusCode());
+        }
+        return jsonMapper.readTree(response.body());
+    }
+
+    private JsonNode createFixObject(long installation, FixTarget target, String path, Map<String, ?> parameters) {
+        String url = API + "/repos/" + target.repo().repoFullName() + path;
+        var response = send(authorizedPost(url, installation, jsonMapper.writeValueAsString(parameters)));
+        if (response.statusCode() != 201) {
+            throw new IllegalStateException("GitHub fix write failed: HTTP " + response.statusCode());
+        }
+        return jsonMapper.readTree(response.body());
+    }
+
+    private String verifiedSha(JsonNode node) {
+        String sha = node.asText("");
+        if (!sha.matches("[0-9a-f]{40}")) {
+            throw new IllegalStateException("Invalid SHA from GitHub");
+        }
+        return sha;
+    }
+
     private void createBranch(long installationId, String repoFullName, String branch, String sha) {
         String url = API + "/repos/" + repoFullName + "/git/refs";
         String requestBody = jsonMapper.writeValueAsString(new RefRequest("refs/heads/" + branch, sha));
@@ -270,6 +484,7 @@ public class GitHubApiClient {
 
     private HttpRequest.Builder authorizedGet(String url, long installationId) {
         return HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(30))
                 .header("Authorization", "Bearer " + auth.installationToken(installationId))
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28");
@@ -284,13 +499,18 @@ public class GitHubApiClient {
     }
 
     private HttpRequest authorizedWithBody(String url, long installationId, String body, boolean put) {
+        return authorizedWithBody(url, installationId, body, put ? "PUT" : "POST");
+    }
+
+    private HttpRequest authorizedWithBody(String url, long installationId, String body, String method) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(30))
                 .header("Authorization", "Bearer " + auth.installationToken(installationId))
                 .header("Accept", "application/vnd.github+json")
                 .header("Content-Type", "application/json")
                 .header("X-GitHub-Api-Version", "2022-11-28");
         var publisher = HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8);
-        return (put ? builder.PUT(publisher) : builder.POST(publisher)).build();
+        return builder.method(method, publisher).build();
     }
 
     HttpResponse<String> send(HttpRequest request) {

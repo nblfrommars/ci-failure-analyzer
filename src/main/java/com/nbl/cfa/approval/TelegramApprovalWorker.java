@@ -16,12 +16,15 @@ class TelegramApprovalWorker {
     private final TelegramApprovalService service;
     private final TelegramClient telegram;
     private final TelegramAlertService alerts;
+    private final TelegramFailureStatistics statistics;
     private long offset;
 
-    TelegramApprovalWorker(TelegramApprovalService service, TelegramClient telegram, TelegramAlertService alerts) {
+    TelegramApprovalWorker(TelegramApprovalService service, TelegramClient telegram, TelegramAlertService alerts,
+                           TelegramFailureStatistics statistics) {
         this.service = service;
         this.telegram = telegram;
         this.alerts = alerts;
+        this.statistics = statistics;
     }
 
     @Scheduled(fixedDelay = 2000)
@@ -41,6 +44,8 @@ class TelegramApprovalWorker {
                     } catch (IllegalStateException e) {
                         log.warn("Telegram chưa xác nhận phản hồi nút duyệt: {}", e.getMessage());
                     }
+                } else {
+                    statistics.handle(update);
                 }
                 offset = Math.max(offset, update.updateId() + 1);
             }

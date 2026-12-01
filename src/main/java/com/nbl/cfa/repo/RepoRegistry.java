@@ -34,6 +34,11 @@ public class RepoRegistry {
         return Optional.ofNullable(configs.get(repoFullName));
     }
 
+    public List<RepoConfig> fixRepos() {
+        return configs.values().stream().filter(repo -> repo.enabled() && repo.fix().enabled()
+                && "cloud".equals(repo.llmProfile()) && repo.features().deploy() && repo.features().test()).toList();
+    }
+
     private static Map<String, RepoConfig> load(Path file) {
         try {
             if (!Files.isRegularFile(file)) {
@@ -101,7 +106,20 @@ public class RepoRegistry {
         return new RepoConfig(name, bool(raw, "enabled"), profile,
                 new RepoConfig.Features(bool(features, "triage"), bool(features, "deploy"), bool(features, "test")),
                 new RepoConfig.Deploy(string(deploy, "target"), image, stagingDir, port, stagingUrl),
-                new RepoConfig.Test(checkoutPath, appDir, aiTestsDir, string(test, "base_branch")));
+                new RepoConfig.Test(checkoutPath, appDir, aiTestsDir, string(test, "base_branch")),
+                fixPolicy(raw, features));
+    }
+
+    private static FixPolicy fixPolicy(Map<?, ?> repo, Map<?, ?> features) {
+        boolean enabled = !features.containsKey("fix_agent_enabled") || bool(features, "fix_agent_enabled");
+        if (!repo.containsKey("fix")) {
+            return new FixPolicy(enabled, List.of());
+        }
+        Object rawPaths = object(repo, "fix").get("allowed_files");
+        if (!(rawPaths instanceof List<?> paths) || !paths.stream().allMatch(String.class::isInstance)) {
+            throw new IllegalStateException("fix.allowed_files phải là danh sách đường dẫn file");
+        }
+        return new FixPolicy(enabled, paths.stream().map(String.class::cast).toList());
     }
 
     private static Path safePath(String value, String field, String repo) {

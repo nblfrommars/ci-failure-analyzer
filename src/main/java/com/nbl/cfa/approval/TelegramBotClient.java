@@ -53,13 +53,20 @@ public class TelegramBotClient implements TelegramClient {
     @Override
     public List<Update> getUpdates(long offset) {
         JsonNode result = post("getUpdates", Map.of("offset", offset, "timeout", 5,
-                "allowed_updates", List.of("callback_query")));
+                "allowed_updates", List.of("callback_query", "message")));
         List<Update> updates = new ArrayList<>();
         for (JsonNode item : result) {
             JsonNode callback = item.path("callback_query");
-            updates.add(new Update(item.path("update_id").asLong(), callback.path("id").asText(""),
-                    callback.path("message").path("chat").path("id").asLong(),
-                    callback.path("from").path("id").asLong(), callback.path("data").asText("")));
+            if (callback.isObject()) {
+                updates.add(new Update(item.path("update_id").asLong(), callback.path("id").asText(""),
+                        callback.path("message").path("chat").path("id").asLong(),
+                        callback.path("from").path("id").asLong(), callback.path("data").asText("")));
+            } else {
+                JsonNode message = item.path("message");
+                updates.add(new Update(item.path("update_id").asLong(), "",
+                        message.path("chat").path("id").asLong(), message.path("from").path("id").asLong(),
+                        "", message.path("text").asText("")));
+            }
         }
         return updates;
     }

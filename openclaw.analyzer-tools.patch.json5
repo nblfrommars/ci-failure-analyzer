@@ -1,0 +1,22 @@
+{
+  agents: {
+    entries: {
+      analyzer: {
+        tools: {
+          exec: { mode: "deny" },
+          allow: ["readonly-mcp__get_failure_evidence"],
+          deny: [
+            "group:runtime",
+            "group:fs",
+            "group:sessions",
+            "gateway",
+            "nodes",
+            "deploy-mcp__*",
+            "testgen-mcp__*",
+            "playwright-mcp__*",
+          ],
+        },
+      },
+    },
+  },
+}

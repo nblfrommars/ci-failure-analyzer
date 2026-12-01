@@ -1,6 +1,8 @@
 package com.nbl.cfa;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -10,9 +12,22 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.nbl.cfa.analyzer.FailureAnalysisStore;
+import com.nbl.cfa.analyzer.FailureAnalysisCompletion;
+import com.nbl.cfa.analyzer.FailureAnalyzer;
+import com.nbl.cfa.analyzer.FailureStatistics;
+import com.nbl.cfa.classifier.FailureClassifier;
 import com.nbl.cfa.github.GitHubApiClient;
 import com.nbl.cfa.messaging.RabbitConfig;
 import com.nbl.cfa.orchestrator.OrchestratorAuditStore;
+import com.nbl.cfa.orchestrator.AgentInvocationResult;
+import com.nbl.cfa.orchestrator.FixEligibility;
+import com.nbl.cfa.orchestrator.FixProposalStore;
+import com.nbl.cfa.orchestrator.FixProposalWorker;
+import com.nbl.cfa.orchestrator.OrchestratorEvent;
+import com.nbl.cfa.orchestrator.OrchestratorState;
+import com.nbl.cfa.orchestrator.AgentTask;
+import com.nbl.cfa.orchestrator.OpenClawAgentClient;
 import com.nbl.cfa.orchestrator.OrchestratorCoordinator;
 import com.nbl.cfa.orchestrator.OrchestratorPipeline;
 import com.nbl.cfa.orchestrator.OrchestratorStateMachine;
@@ -25,6 +40,7 @@ import com.nbl.cfa.webhook.WebhookSignatureVerifier;
 import com.nbl.cfa.worker.WorkflowRunWorker;
 import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +59,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.json.JsonMapper;
 
-@SpringBootTest(properties = "cfa.telegram.enabled=false")
+@SpringBootTest(properties = {"cfa.telegram.enabled=false", "cfa.analyzer.enabled=false",
+        "cfa.orchestrator.enabled=false"})
 @Import(TestcontainersConfiguration.class)
 class WorkflowRunGateIntegrationTest {
 
@@ -57,23 +74,32 @@ class WorkflowRunGateIntegrationTest {
     @Autowired private JdbcClient jdbc;
     @Autowired private PipelineStore store;
     @Autowired private OrchestratorAuditStore auditStore;
+    @Autowired private FailureAnalysisStore analyses;
+    @Autowired private FailureAnalysisCompletion completion;
+    @Autowired private FixEligibility fix;
+    @Autowired private FixProposalStore proposals;
     @Autowired private JsonMapper json;
 
     private WorkflowRunWorker worker;
     private OrchestratorPipeline pipeline;
     private GitHubApiClient github;
     private GitHubWebhookController webhook;
+    private OpenClawAgentClient agents;
 
     @BeforeEach
     void wireWorker() {
+        jdbc.sql("DELETE FROM failure_analysis").update();
         pipeline = mock(OrchestratorPipeline.class);
         github = mock(GitHubApiClient.class);
-        var coordinator = new OrchestratorCoordinator(null, new OrchestratorStateMachine(), auditStore, json);
+        agents = mock(OpenClawAgentClient.class);
+        var coordinator = new OrchestratorCoordinator(agents, new OrchestratorStateMachine(), auditStore, json);
         var trigger = new WorkflowRunOrchestratorTrigger(coordinator, pipeline,
                 new RepoRegistry(Path.of("config/repos.yml")), store, github, IMAGE, PLAYWRIGHT, "test-model");
         var factory = new StaticListableBeanFactory(Map.of("trigger", trigger));
-        worker = new WorkflowRunWorker(json, store, github, null,
-                factory.getBeanProvider(WorkflowRunOrchestratorTrigger.class));
+        var classifier = mock(FailureClassifier.class);
+        when(classifier.classify(any())).thenThrow(new IllegalStateException("fixture"));
+        worker = new WorkflowRunWorker(json, store, github, classifier,
+                factory.getBeanProvider(WorkflowRunOrchestratorTrigger.class), analyses);
         RabbitTemplate rabbit = mock(RabbitTemplate.class);
         doAnswer(call -> {
             worker.handle(call.getArgument(1));
@@ -218,6 +244,254 @@ class WorkflowRunGateIntegrationTest {
         assertEquals(1, storedRuns(801));
         assertEquals(1, storedRuns(802));
         verifyNoInteractions(pipeline);
+    }
+
+    @Test
+    void signedFailuresQueueOneAnalysisPerAttemptAndUseNumberedRedactedEvidence() throws Exception {
+        String sha = "27".repeat(20);
+        when(github.listJobs(42L, REPO, 901, 1)).thenReturn(List.of(new GitHubApiClient.Job(567, "npm", "failure")));
+        when(github.downloadJobLog(42L, REPO, 567)).thenReturn(
+                "Authorization: Bearer fixture-secret-value\nnpm error E404\n");
+        sendSignedRun(901, 1, sha, PLAYWRIGHT, "failure");
+        sendSignedRun(901, 1, sha, PLAYWRIGHT, "failure");
+        sendSignedRun(901, 2, sha, PLAYWRIGHT, "failure");
+
+        when(agents.call(eq("analyzer"), any())).thenAnswer(call -> {
+            AgentTask task = call.getArgument(1);
+            assertEquals(Map.of("repo_full_name", REPO, "run_id", 901L, "run_attempt", 1,
+                     "head_sha", sha, "stage", "ci", "analysis_id", task.input().get("analysis_id")), task.input());
+            var reply = json.createObjectNode().put("task_id", task.taskId())
+                    .put("status", "ok").put("summary", "npm failed");
+            reply.putObject("output").put("stage", "ci").put("error_type", "dependency")
+                    .put("cause_code", "package_resolution").put("reason", "npm returned 404")
+                    .putArray("evidence_lines").add(1);
+            return new AgentInvocationResult("analyzer", false, 0, reply, "");
+        });
+        var analyzer = new FailureAnalyzer(analyses, agents, completion);
+        analyzer.processNext();
+        analyzer.processNext();
+        assertEquals(List.of("ok", "needs_human"), analysisStatuses(901));
+        assertEquals("package_resolution", analysisValue(901, "cause_code"));
+        assertEquals("[1]", analysisValue(901, "cast(evidence_lines as text)"));
+        assertEquals("[\"npm error E404\"]", analysisValue(901, "cast(evidence as text)"));
+        verify(agents).call(eq("analyzer"), any());
+    }
+
+    @Test
+    void signedBuildFailurePersistsRedactedDeployEvidenceAndValidatesReferences() throws Exception {
+        String sha = "28".repeat(20);
+        var coordinator = new OrchestratorCoordinator(agents, new OrchestratorStateMachine(), auditStore, json);
+        var actualPipeline = new OrchestratorPipeline(coordinator, null, fix);
+        when(pipeline.run(any(), any(), any(), any(), any(), any())).thenAnswer(call -> actualPipeline.run(
+                call.getArgument(0), call.getArgument(1), call.getArgument(2), call.getArgument(3),
+                call.getArgument(4), call.getArgument(5)));
+        var deployReply = json.createObjectNode().put("task_id", "run-903-1")
+                .put("status", "failed").put("summary", "pull failed");
+        deployReply.putObject("output")
+                .put("log", "Authorization: Bearer fixture-secret-value\nunauthorized: authentication required")
+                .put("error", "Docker Compose pull failed");
+        when(agents.call(eq("deploy"), any())).thenAnswer(call -> {
+            AgentTask task = call.getArgument(1);
+            return new AgentInvocationResult("deploy", false, 0,
+                    deployReply.deepCopy().put("task_id", task.taskId()), "");
+        });
+        sendPush("main", sha, BEFORE);
+        sendSignedRun(902, 1, sha, PLAYWRIGHT, "success");
+        sendSignedRun(903, 1, sha, IMAGE, "success");
+        sendSignedRun(903, 1, sha, IMAGE, "success");
+        assertEquals(List.of("pending"), analysisStatuses(903));
+        assertTrue(analysisValue(903, "cast(evidence as text)").contains("authentication required"));
+        assertFalse(analysisValue(903, "cast(evidence as text)").contains("fixture-secret-value"));
+        assertFalse(jdbc.sql("SELECT CAST(payload AS text) FROM orchestrator_event WHERE id = "
+                + "(SELECT deploy_event_id FROM failure_analysis a JOIN pipeline_run r ON r.id = a.pipeline_run_id "
+                + "WHERE r.github_run_id = 903)").query(String.class).single().contains("fixture-secret-value"));
+        when(agents.call(eq("analyzer"), any())).thenAnswer(call -> {
+            AgentTask task = call.getArgument(1);
+            assertEquals("deploy", task.input().get("stage"));
+            assertEquals(903L, task.input().get("run_id"));
+            assertTrue(task.input().containsKey("audit_id"));
+            var reply = json.createObjectNode().put("task_id", task.taskId())
+                    .put("status", "ok").put("summary", "Registry rejected the pull");
+            reply.putObject("output").put("stage", "deploy").put("error_type", "deploy")
+                    .put("cause_code", "registry_auth").put("reason", "Registry auth error")
+                    .putArray("evidence_lines").add(Integer.valueOf(1).equals(task.input().get("run_attempt")) ? 80 : 1);
+            return new AgentInvocationResult("analyzer", false, 0, reply, "");
+        });
+        var analyzer = new FailureAnalyzer(analyses, agents, completion);
+        analyzer.processNext();
+        assertEquals(List.of("failed"), analysisStatuses(903));
+        sendSignedRun(903, 2, sha, IMAGE, "success");
+        analyzer.processNext();
+        assertEquals(List.of("failed", "ok"), analysisStatuses(903));
+        assertEquals("registry_auth", jdbc.sql("""
+                SELECT a.cause_code FROM failure_analysis a JOIN pipeline_run r ON r.id = a.pipeline_run_id
+                 WHERE r.github_run_id = 903 AND r.run_attempt = 2
+                """).query(String.class).single());
+        assertEquals(List.of("NEEDS_HUMAN", "NEEDS_HUMAN"), jdbc.sql("""
+                SELECT state FROM orchestrator_run WHERE github_run_id = 903 ORDER BY run_attempt
+                """).query(String.class).list());
+        assertEquals(List.of("missing_source_evidence", "deploy_cause_outside_repo_scope"), jdbc.sql("""
+                SELECT e.status FROM orchestrator_event e JOIN orchestrator_run r ON r.id = e.orchestrator_run_id
+                 WHERE r.github_run_id = 903 AND e.event = 'DEPLOY_NEEDS_HUMAN' ORDER BY r.run_attempt
+                """).query(String.class).list());
+        assertEquals(2, jdbc.sql("""
+                SELECT count(*) FROM telegram_alert t JOIN orchestrator_event e ON t.event_id = e.id
+                JOIN orchestrator_run r ON r.id = e.orchestrator_run_id WHERE r.github_run_id = 903
+                """).query(Integer.class).single());
+        verify(agents, times(2)).call(eq("deploy"), any());
+        verify(agents, times(2)).call(eq("analyzer"), any());
+    }
+
+    private List<String> analysisStatuses(long run) {
+        return jdbc.sql("""
+                SELECT a.status FROM failure_analysis a JOIN pipeline_run r ON r.id = a.pipeline_run_id
+                 WHERE r.github_run_id = :run ORDER BY r.run_attempt
+                """).param("run", run).query(String.class).list();
+    }
+
+    private String analysisValue(long run, String field) {
+        return jdbc.sql("SELECT " + field + " FROM failure_analysis a JOIN pipeline_run r "
+                + "ON r.id = a.pipeline_run_id WHERE r.github_run_id = :run AND r.run_attempt = 1")
+                .param("run", run).query(String.class).single();
+    }
+
+    @Test
+    void preparesOneFixAfterRollbackAndReusesItsCommitWhenDraftPublicationRetries() {
+        String sha = "33".repeat(20);
+        String candidate = "44".repeat(20);
+        long run = 1007;
+        long installation = 42L;
+        store.upsertPipelineRun(store.upsertProject(REPO, installation),
+                new WorkflowRunMessage("draft-fixture", installation, REPO, run, 1, sha,
+                        "main", null, "completed", "success", null, IMAGE, "push"));
+        long auditId = auditStore.createRunIfAbsent("draft-fixture", REPO, run, 1,
+                OrchestratorState.TESTING, "cloud", "fixture").orElseThrow();
+        String branch = "ai/fix-" + auditId;
+        auditStore.recordTransition(auditId, OrchestratorState.TESTING, OrchestratorEvent.TEST_FAILED,
+                OrchestratorState.TRIAGING, "test", "failed",
+                "{\"output\":{\"failures\":[{\"error\":\"Incorrect reset at app/src/App.tsx:4\"}]}}");
+        auditStore.recordTransition(auditId, OrchestratorState.TRIAGING, OrchestratorEvent.TRIAGE_APP_BUG,
+                OrchestratorState.ROLLING_BACK, "triage", "ok", """
+                {"fix_eligibility":{"eligible":true,"file":"app/src/App.tsx","branch":"%s"}}
+                """.formatted(branch));
+        var registry = new RepoRegistry(Path.of("config/repos.yml"));
+        var worker = new FixProposalWorker(proposals, registry, agents, github);
+        worker.processNext();
+        verifyNoInteractions(agents, github);
+
+        auditStore.recordTransition(auditId, OrchestratorState.ROLLING_BACK, OrchestratorEvent.ROLLBACK_SUCCEEDED,
+                OrchestratorState.NEEDS_HUMAN, "deploy", "ok", "{}");
+        var target = new GitHubApiClient.FixTarget(registry.find(REPO).orElseThrow(), auditId, sha, branch, "app/src/App.tsx");
+        var source = new GitHubApiClient.FixSource("55".repeat(20), "100644", "return 2;\n");
+        when(github.readFixSource(installation, target)).thenReturn(source);
+        when(agents.call(eq("fix"), any())).thenReturn(new AgentInvocationResult("fix", false, 0, json.readTree("""
+                {"task_id":"fix-%s","status":"ok","summary":"reset to zero",
+                "output":{"file":"app/src/App.tsx","old_text":"return 2;","new_text":"return 0;"}}
+                """.formatted(auditId)), ""));
+        when(github.prepareFixCommit(installation, target, source, "return 0;\n")).thenReturn(candidate);
+        when(github.publishFix(installation, target, candidate)).thenThrow(new IllegalStateException("connection"))
+                .thenReturn(new GitHubApiClient.FixPullRequest(81, "https://github.com/" + REPO + "/pull/81"));
+        worker.processNext();
+        assertEquals("pending", jdbc.sql("SELECT status FROM fix_proposal WHERE audit_id = :id")
+                .param("id", auditId).query(String.class).single());
+        jdbc.sql("UPDATE fix_proposal SET available_at = now() WHERE audit_id = :id").param("id", auditId).update();
+        worker.processNext();
+        worker.processNext();
+        assertEquals("FIX_PR_PENDING", jdbc.sql("SELECT state FROM orchestrator_run WHERE id = :id")
+                .param("id", auditId).query(String.class).single());
+        assertEquals(81, jdbc.sql("SELECT pr_number FROM fix_proposal WHERE audit_id = :id")
+                .param("id", auditId).query(Integer.class).single());
+        verify(agents).call(eq("fix"), any());
+        verify(github).prepareFixCommit(installation, target, source, "return 0;\n");
+        verify(github, times(2)).publishFix(installation, target, candidate);
+    }
+
+    @Test
+    void proposesDeployFixUsingOnlyEvidenceLinesCitedByTheAnalyzer() {
+        String sha = "56".repeat(20);
+        String candidate = "57".repeat(20);
+        long run = 1008;
+        long installation = 42L;
+        store.upsertPipelineRun(store.upsertProject(REPO, installation),
+                new WorkflowRunMessage("deploy-fix-fixture", installation, REPO, run, 1, sha,
+                        "main", null, "completed", "success", null, IMAGE, "push"));
+        long auditId = auditStore.createRunIfAbsent("deploy-fix-fixture", REPO, run, 1,
+                OrchestratorState.DEPLOYING, "cloud", "fixture").orElseThrow();
+        var failure = json.createObjectNode();
+        failure.putObject("output").put("log", "Missing setting at app/src/App.tsx:4\nUnrelated diagnostic");
+        auditStore.recordTransition(auditId, OrchestratorState.DEPLOYING, OrchestratorEvent.DEPLOY_FAILED,
+                OrchestratorState.FAILED, "deploy", "failed", failure.toString());
+        when(agents.call(eq("analyzer"), any())).thenAnswer(call -> {
+            AgentTask task = call.getArgument(1);
+            var reply = json.createObjectNode().put("task_id", task.taskId())
+                    .put("status", "ok").put("summary", "Missing setting");
+            reply.putObject("output").put("stage", "deploy").put("error_type", "deploy")
+                    .put("cause_code", "missing_config").put("reason", "Missing setting in app")
+                    .putArray("evidence_lines").add(1);
+            return new AgentInvocationResult("analyzer", false, 0, reply, "");
+        });
+        new FailureAnalyzer(analyses, agents, completion).processNext();
+
+        var registry = new RepoRegistry(Path.of("config/repos.yml"));
+        String branch = "ai/fix-" + auditId;
+        var target = new GitHubApiClient.FixTarget(registry.find(REPO).orElseThrow(), auditId, sha, branch, "app/src/App.tsx");
+        var source = new GitHubApiClient.FixSource("58".repeat(20), "100644", "const enabled = false;\n");
+        when(github.readFixSource(installation, target)).thenReturn(source);
+        when(agents.call(eq("fix"), any())).thenAnswer(call -> {
+            AgentTask task = call.getArgument(1);
+            assertEquals("Missing setting at app/src/App.tsx:4", task.input().get("failure"));
+            return new AgentInvocationResult("fix", false, 0, json.readTree("""
+                    {"task_id":"%s","status":"ok","summary":"Enable required setting",
+                    "output":{"file":"app/src/App.tsx","old_text":"enabled = false","new_text":"enabled = true"}}
+                    """.formatted(task.taskId())), "");
+        });
+        when(github.prepareFixCommit(installation, target, source, "const enabled = true;\n")).thenReturn(candidate);
+        when(github.publishFix(installation, target, candidate))
+                .thenReturn(new GitHubApiClient.FixPullRequest(82, "https://github.com/" + REPO + "/pull/82"));
+        new FixProposalWorker(proposals, registry, agents, github).processNext();
+        assertEquals("FIX_PR_PENDING", jdbc.sql("SELECT state FROM orchestrator_run WHERE id = :id")
+                .param("id", auditId).query(String.class).single());
+        verify(agents).call(eq("fix"), any());
+    }
+
+    @Test
+    void countsTheSameCauseOncePerRunWithinTheRequestedRepoAndWindow() {
+        var from = OffsetDateTime.parse("2026-12-01T00:00:00+07:00");
+        var until = from.plusDays(1);
+        insertAnalysis(REPO, 1001, 1, from, "ok");
+        insertAnalysis(REPO, 1001, 2, from.plusHours(1), "ok");
+        insertAnalysis(REPO, 1002, 1, from.plusHours(2), "ok");
+        insertAnalysis(REPO, 1003, 1, until, "ok");
+        insertAnalysis(REPO, 1004, 1, from.minusSeconds(1), "ok");
+        insertAnalysis(REPO, 1005, 1, from.plusHours(3), "failed");
+        insertAnalysis("other/repo", 1006, 1, from.plusHours(4), "ok");
+
+        assertEquals(List.of(new FailureStatistics.Cause("ci", "package_resolution", 2, 1002, 1, null)),
+                new FailureStatistics(jdbc).topCauses(REPO, from, until));
+    }
+
+    private void insertAnalysis(String repo, long run, int attempt, OffsetDateTime created, String status) {
+        String sha = "29".repeat(20);
+        var message = new WorkflowRunMessage("fixture", 42L, repo, run, attempt, sha,
+                "main", null, "completed", "failure", null, PLAYWRIGHT, "push");
+        long pipelineRun = store.upsertPipelineRun(store.upsertProject(repo, 42L), message);
+        jdbc.sql("""
+                INSERT INTO failure_analysis
+                    (pipeline_run_id, head_sha, stage, evidence, status, error_type, cause_code, created_at)
+                VALUES (:run, :sha, 'ci', '[]', :status, 'dependency', 'package_resolution', :created)
+                """).param("run", pipelineRun).param("sha", sha).param("status", status).param("created", created)
+                .update();
+    }
+
+    private void sendSignedRun(long id, int attempt, String sha, String path, String conclusion) throws Exception {
+        byte[] body = json.writeValueAsBytes(Map.of("action", "completed", "repository", Map.of("full_name", REPO),
+                "installation", Map.of("id", 42), "workflow_run", Map.of("id", id, "run_attempt", attempt,
+                        "head_sha", sha, "head_branch", "main", "event", "push", "path", path,
+                        "status", "completed", "conclusion", conclusion)));
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        assertEquals(202, webhook.receive("workflow_run", "test-delivery-" + id + "-" + attempt,
+                "sha256=" + HexFormat.of().formatHex(mac.doFinal(body)), body).getStatusCode().value());
     }
 
     private void sendPush(String branch, String sha, String before) throws Exception {

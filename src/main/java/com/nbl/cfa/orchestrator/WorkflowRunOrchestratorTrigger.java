@@ -35,7 +35,7 @@ public class WorkflowRunOrchestratorTrigger {
             GitHubApiClient github,
             @Value("${cfa.orchestrator.image-workflow-path:.github/workflows/build-image.yml}") String imageWorkflowPath,
             @Value("${cfa.orchestrator.playwright-workflow-path:.github/workflows/playwright.yml}") String playwrightWorkflowPath,
-            @Value("${cfa.llm.model:qwen3:4b}") String llmModel) {
+            @Value("${cfa.llm.model}") String llmModel) {
         if (imageWorkflowPath.isBlank() || playwrightWorkflowPath.isBlank()
                 || imageWorkflowPath.equals(playwrightWorkflowPath)) {
             throw new IllegalArgumentException("Đường dẫn workflow Playwright và build image phải khác nhau");

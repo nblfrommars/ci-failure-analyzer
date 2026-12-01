@@ -1,5 +1,6 @@
 package com.nbl.cfa.orchestrator;
 
+import com.nbl.cfa.analyzer.FailureAnalysisStore;
 import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -10,9 +11,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrchestratorAuditStore {
 
     private final JdbcClient jdbc;
+    private final FailureAnalysisStore analyses;
 
-    public OrchestratorAuditStore(JdbcClient jdbc) {
+    public OrchestratorAuditStore(JdbcClient jdbc, FailureAnalysisStore analyses) {
         this.jdbc = jdbc;
+        this.analyses = analyses;
     }
 
     public Optional<Long> createRunIfAbsent(String taskId, String repoFullName, Long githubRunId,
@@ -40,12 +43,25 @@ public class OrchestratorAuditStore {
     @Transactional
     public void recordTransition(long runId, OrchestratorState fromState, OrchestratorEvent event,
                                  OrchestratorState toState, String agentId, String status, String payloadJson) {
-        updateState(runId, fromState, toState);
-        recordEvent(runId, fromState, event, toState, agentId, status, payloadJson);
+        if (!updateState(runId, fromState, toState)) {
+            throw new IllegalStateException("Trạng thái Orchestrator đã thay đổi: run " + runId);
+        }
+        long eventId = recordEvent(runId, fromState, event, toState, agentId, status, payloadJson);
+        if (event == OrchestratorEvent.DEPLOY_FAILED) {
+            analyses.enqueueDeploy(eventId, payloadJson);
+        }
     }
 
-    private void updateState(long runId, OrchestratorState fromState, OrchestratorState state) {
-        int updated = jdbc.sql("""
+    @Transactional
+    public void finishDeployReview(long runId, String status, String payloadJson) {
+        if (updateState(runId, OrchestratorState.FAILED, OrchestratorState.NEEDS_HUMAN)) {
+            recordEvent(runId, OrchestratorState.FAILED, OrchestratorEvent.DEPLOY_NEEDS_HUMAN,
+                    OrchestratorState.NEEDS_HUMAN, "analyzer", status, payloadJson);
+        }
+    }
+
+    private boolean updateState(long runId, OrchestratorState fromState, OrchestratorState state) {
+        return jdbc.sql("""
                         UPDATE orchestrator_run
                            SET state = :state, updated_at = now()
                          WHERE id = :id AND state = :fromState
@@ -53,24 +69,23 @@ public class OrchestratorAuditStore {
                 .param("state", state.name())
                 .param("fromState", fromState.name())
                 .param("id", runId)
-                .update();
-        if (updated != 1) {
-            throw new IllegalStateException("Trạng thái Orchestrator đã thay đổi: run " + runId);
-        }
+                .update() == 1;
     }
 
-    private void recordEvent(long runId, OrchestratorState fromState,
+    private long recordEvent(long runId, OrchestratorState fromState,
                             OrchestratorEvent event, OrchestratorState toState,
                             String agentId, String status, String payloadJson) {
-        jdbc.sql("""
+        return jdbc.sql("""
                         WITH recorded AS (
                             INSERT INTO orchestrator_event
                                 (orchestrator_run_id, from_state, event, to_state, agent_id, status, payload)
                             VALUES (:runId, :fromState, :event, :toState, :agentId, :status, CAST(:payload AS jsonb))
                             RETURNING id
+                        ), alert AS (
+                            INSERT INTO telegram_alert (event_id)
+                            SELECT id FROM recorded WHERE :notify
                         )
-                        INSERT INTO telegram_alert (event_id)
-                        SELECT id FROM recorded WHERE :notify
+                        SELECT id FROM recorded
                         """)
                 .param("runId", runId)
                 .param("fromState", fromState == null ? null : fromState.name())
@@ -78,11 +93,12 @@ public class OrchestratorAuditStore {
                 .param("toState", toState.name())
                 .param("agentId", agentId)
                 .param("status", status)
-                .param("notify", event == OrchestratorEvent.DEPLOY_FAILED
+                .param("notify", event == OrchestratorEvent.DEPLOY_FAILED || event == OrchestratorEvent.FIX_VALIDATED
                         || (toState == OrchestratorState.NEEDS_HUMAN
                             && event != OrchestratorEvent.PROMOTION_REJECTED
-                            && event != OrchestratorEvent.PROMOTION_EXPIRED))
+                            && event != OrchestratorEvent.PROMOTION_EXPIRED
+                            && event != OrchestratorEvent.DEPLOY_NEEDS_HUMAN))
                 .param("payload", payloadJson == null ? "{}" : payloadJson)
-                .update();
+                .query(Long.class).single();
     }
 }

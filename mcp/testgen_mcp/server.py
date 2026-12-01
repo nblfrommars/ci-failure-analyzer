@@ -61,7 +61,7 @@ def write_test(relative_path: str, content: str) -> dict[str, Any]:
 @mcp.tool()
 def run_tests(relative_path: str = "", timeout_seconds: int = 300, staging_url: str = "") -> dict[str, Any]:
     """Chạy Playwright trong app mục tiêu; không nhận shell command tùy ý."""
-    return _run_tests(relative_path, timeout_seconds, staging_url)
+    return _run_tests(relative_path, timeout_seconds, staging_url, verify_results=True)
 
 
 def _run_tests(relative_path: str, timeout_seconds: int, staging_url: str,
@@ -199,10 +199,13 @@ def _verify_staging(image: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] == "--validate-heal":
-        _, _, spec, url, expected_image = sys.argv
+    if len(sys.argv) == 5 and sys.argv[1] in ("--validate-heal", "--validate-fix"):
+        _, action, spec, url, expected_image = sys.argv
         _verify_staging(expected_image)
-        _allowed_test_path(spec)
+        if not spec:
+            raise ValueError("Missing Playwright spec for staged validation")
+        if action == "--validate-heal":
+            _allowed_test_path(spec)
         result = _run_tests(spec, 60, url, verify_results=True)
         _verify_staging(expected_image)
         result["tested_image"] = expected_image

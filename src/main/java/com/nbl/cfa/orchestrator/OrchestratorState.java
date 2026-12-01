@@ -9,6 +9,8 @@ public enum OrchestratorState {
     HEALING,
     TEST_PR_OPENING,
     TEST_PR_PENDING,
+    FIX_PR_PENDING,
+    FIX_REVIEW_PENDING,
     NEEDS_HUMAN,
     PROMOTE_PENDING,
     PROMOTE_APPROVED,

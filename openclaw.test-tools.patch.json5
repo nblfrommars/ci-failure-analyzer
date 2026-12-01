@@ -3,6 +3,7 @@
     entries: {
       test: {
         tools: {
+          exec: { mode: "deny" },
           allow: [
             "playwright-mcp__browser_navigate",
             "playwright-mcp__browser_snapshot",
@@ -10,6 +11,16 @@
             "playwright-mcp__browser_close",
             "testgen-mcp__write_test",
             "testgen-mcp__run_tests",
+          ],
+          deny: [
+            "group:runtime",
+            "group:fs",
+            "group:sessions",
+            "gateway",
+            "nodes",
+            "deploy-mcp__*",
+            "readonly-mcp__*",
+            "testgen-mcp__open_pr",
           ],
         },
       },

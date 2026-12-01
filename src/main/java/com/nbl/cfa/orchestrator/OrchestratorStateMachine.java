@@ -21,6 +21,14 @@ public class OrchestratorStateMachine {
         table.put(OrchestratorState.DEPLOYING, Map.of(
                 OrchestratorEvent.DEPLOY_SUCCEEDED, OrchestratorState.TESTING,
                 OrchestratorEvent.DEPLOY_FAILED, OrchestratorState.FAILED));
+        table.put(OrchestratorState.FAILED, Map.of(
+                OrchestratorEvent.DEPLOY_NEEDS_HUMAN, OrchestratorState.NEEDS_HUMAN));
+        table.put(OrchestratorState.NEEDS_HUMAN, Map.of(
+                OrchestratorEvent.FIX_PR_OPENED, OrchestratorState.FIX_PR_PENDING));
+        table.put(OrchestratorState.FIX_PR_PENDING, Map.of(
+                OrchestratorEvent.FIX_RETRY_PUBLISHED, OrchestratorState.FIX_PR_PENDING,
+                OrchestratorEvent.FIX_VALIDATED, OrchestratorState.FIX_REVIEW_PENDING,
+                OrchestratorEvent.FIX_VALIDATION_FAILED, OrchestratorState.NEEDS_HUMAN));
         table.put(OrchestratorState.TESTING, Map.of(
                 OrchestratorEvent.TEST_PASSED, OrchestratorState.PROMOTE_PENDING,
                 OrchestratorEvent.HEALED_TEST_PASSED, OrchestratorState.TEST_PR_OPENING,

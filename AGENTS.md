@@ -13,10 +13,10 @@
 | Chủ dự án           | nbl, developer Java Spring Boot / React                                                                                                                                        |
 | Loại dự án          | Đồ án cá nhân, có thầy hướng dẫn                                                                                                                                               |
 | Ngôn ngữ làm việc   | Tiếng Việt. Gọi chủ dự án là "em", AI tự xưng "mình"                                                                                                                           |
-| Cập nhật lần cuối   | 2026-11-30 (chốt phạm vi điều phối theo diff, heal test, Fix Agent và Analyzer) |
+| Cập nhật lần cuối   | 2026-12-01 (chốt mặc định bật Fix Agent theo repo và bổ sung bước xét điều kiện) |
 | Từ khóa bắt buộc    | OpenClaw, Playwright, Model Context Protocol (MCP)                                                                                                                             |
 | Trạng thái          | Nền tảng agent, MCP, OpenClaw, staging và Orchestrator đã có một phần code; registry multi-repo giai đoạn 1 đã hoàn thành, MCP/staging đa repo vẫn đang làm |
-| Chế độ LLM hiện tại | Test Agent demo chạy `cloud` qua Gemini 3.5 Flash-Lite Free Tier. OpenRouter là cấu hình cloud đã dùng trước đó. Giữ lựa chọn `local` (Ollama) bằng cấu hình (mục 4.5, 7). Chưa có xác nhận của thầy (D10). |
+| Chế độ LLM hiện tại | Toàn bộ lời gọi LLM của CFA trong môi trường phát triển dùng Gemini 3.5 Flash-Lite qua API Google, theo D16. Chưa có xác nhận của thầy về chế độ bảo vệ (D10). |
 
 Lưu ý: MCP = _Model Context Protocol_, không phải "Multi Context Protocol". Dùng đúng tên trong báo cáo.
 
@@ -28,8 +28,8 @@ Lưu ý: MCP = _Model Context Protocol_, không phải "Multi Context Protocol".
 
 1. Push code → GitHub Actions chạy Playwright và build/push image GHCR theo SHA → GitHub App gửi `workflow_run` → CFA lưu PostgreSQL. **Orchestrator** dùng state machine để lọc sự kiện và giao việc cho Deploy, Test, Triage và Analyzer trên **OpenClaw**.
 2. **Test Agent** sinh test Playwright theo phần code đổi. Với `STALE_TEST`, agent sửa test, chạy lại tối đa 3 vòng và push bản đã pass lên `ai/tests-*` để mở hoặc cập nhật PR cho người duyệt.
-3. Mặc định, `APP_BUG` dẫn tới rollback staging và báo người. **Fix Agent** có thể được bật theo repo để thử sửa `APP_BUG` hoặc lỗi deploy có bằng chứng thuộc phạm vi file được phép sửa. Bản sửa đi qua `ai/fix-*` và PR. Production luôn cần người duyệt qua Telegram.
-4. LLM có **hai chế độ đổi bằng cấu hình** (mục 4.5): `cloud` (provider theo agent, hiện Test Agent demo dùng Gemini) và `local` (Ollama, model 4B–8B, dùng khi cần bảo mật hoặc theo yêu cầu của thầy). Đổi chế độ không được phải sửa code agent, Orchestrator hay playbook.
+3. **Fix Agent** mặc định bật theo repo. CFA chỉ chọn ứng viên khi `APP_BUG` hoặc lỗi deploy có bằng chứng trỏ tới file được phép sửa. Khi không đủ điều kiện, `APP_BUG` dẫn tới rollback staging và báo người. Bản sửa đi qua `ai/fix-*` và PR. Production luôn cần người duyệt qua Telegram.
+4. LLM dùng profile `cloud` với Gemini API cho mọi agent của dự án và classifier/EvalRunner (D16). Các agent không có fallback sang Ollama hoặc OpenRouter. Thiết kế hai profile vẫn phục vụ D2 và D10.
 5. Phần nền đã có sẵn trong repo `ci-failure-analyzer` và `ci-sandbox`; cần tận dụng (mục 3).
 6. Gọi OpenClaw agent theo ID đã xác minh bằng CLI trên Gateway. Tích hợp Orchestrator với các agent thật qua webhook còn cần kiểm thử end-to-end.
 7. Rủi ro của chế độ `cloud` gồm dữ liệu gửi ra ngoài (mục 7.5) và hạn mức theo provider. Hạn mức quan sát trong AI Studio của project demo Gemini là 15 request/phút, 250.000 token đầu vào/phút và 500 request/ngày cho Gemini 3.5 Flash-Lite.
@@ -73,8 +73,10 @@ Lưu ý: MCP = _Model Context Protocol_, không phải "Multi Context Protocol".
 | D11 | Có nạp 10 USD một lần để nâng giới hạn model miễn phí từ 50 lên 1000 request/ngày hay không (mục 7.5)                                                                                | [MỞ]                                       |
 | D12 | Model OpenRouter dùng cho từng agent. Chọn sau khi thử tool calling và JSON (U9), danh sách model miễn phí đổi nhanh nên chưa chốt                                                   | [MỞ]                                       |
 | D13 | Lưu webhook trước khi lọc. Bỏ kích hoạt pipeline deploy/sinh test cho `ai/tests-*` và thay đổi chỉ trong `ai-generated/`. Với `STALE_TEST`, tự heal và chạy lại rồi push bản pass lên nhánh test để người duyệt PR. | [ĐÃ CHỐT] (2026-11-30) |
-| D14 | Fix Agent mặc định tắt theo repo. Giữ nhánh `APP_BUG` và thêm nhánh deploy fail chỉ khi có bằng chứng lỗi thuộc file được phép sửa. Mỗi nhánh tối đa 3 vòng. CI của `ai/fix-*` tiếp tục đúng lượt sửa đang chờ. | [ĐÃ CHỐT] (2026-11-30) |
+| D14 | Fix Agent nhận `APP_BUG` và deploy fail khi có bằng chứng lỗi thuộc file được phép sửa. Mỗi nhánh tối đa 3 vòng. CI của `ai/fix-*` tiếp tục đúng lượt sửa đang chờ. Giá trị mặc định theo D17. | [ĐÃ CHỐT] (2026-11-30) |
 | D15 | Bổ sung Analyzer Agent chỉ đọc log CI/deploy. CFA tổng hợp PostgreSQL và gửi kết quả qua Telegram. Tần suất gửi bản tổng hợp định kỳ còn mở. | [ĐÃ CHỐT] phạm vi (2026-11-30) |
+| D16 | Môi trường phát triển dùng Gemini API cho mọi lời gọi LLM của CFA, gồm các agent OpenClaw, classifier và EvalRunner. Các agent triển khai sau cũng dùng Gemini. Không có fallback sang Ollama hoặc OpenRouter. | [ĐÃ CHỐT] (2026-12-01) |
+| D17 | `features.fix_agent_enabled` mặc định `true`. Repo có thể đặt `false`. CFA chỉ chọn file được liệt kê chính xác trong `fix.allowed_files`. Mỗi ứng viên dùng nhánh `ai/fix-<audit_id>`. | [ĐÃ CHỐT] (2026-12-01) |
 
 ---
 
@@ -104,7 +106,7 @@ Từ một lần push code đủ điều kiện, hệ thống tự deploy stagin
 
 - CFA lưu các lượt `workflow_run` hoàn tất. Luồng deploy chính bắt đầu từ CI đủ điều kiện trên nhánh đích đã cấu hình. CI của PR test và PR sửa được xử lý theo mục 5.
 - **`STALE_TEST`** cho phép Test Agent sửa file trong `ai-generated/`, chạy lại Playwright và push bản pass lên `ai/tests-*`. Người duyệt và merge PR.
-- **`APP_BUG`** mặc định rollback staging, báo bằng chứng để người phát triển xử lý. Khi repo bật Fix Agent, agent chỉ sửa trong allowlist và mở PR qua luồng mục 5.4.
+- **`APP_BUG`** đủ điều kiện sửa đi qua luồng Fix Agent ở mục 5.4. Khi cờ tắt hoặc thiếu bằng chứng về file được phép sửa, CFA rollback staging và báo người phát triển.
 - **Lỗi deploy** chỉ vào Fix Agent khi có bằng chứng lỗi nằm trong file được phép sửa và repo đã bật tính năng. Các trường hợp còn lại chuyển `needs_human`.
 - Lên production luôn cần người duyệt.
 
@@ -187,7 +189,7 @@ Quyền được **ép ở cấp cấu hình** (mỗi agent chỉ được nối
 | Deploy | `deploy-mcp`                     | `deploy` (chỉ `staging`), `health_check`, `rollback`                                          |
 | Test | `playwright-mcp` + `testgen-mcp` | `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_close`, `write_test` trong `e2e/tests/ai-generated/`, `run_tests` với spec trong `tests/` hoặc `e2e/tests/` |
 | Triage | `readonly-mcp`                   | `get_build_status`, `get_logs` (chỉ đọc)                                                      |
-| Analyzer | `readonly-mcp` | Đọc trạng thái, log CI và bằng chứng deploy đã lọc trong phạm vi repo/run |
+| Analyzer | `readonly-mcp` | `get_failure_evidence` chỉ đọc log đã lọc theo repo, run, attempt, SHA và audit ID của lỗi deploy |
 | Fix | Công cụ sửa code giới hạn theo repo, cần triển khai | Đọc ngữ cảnh, ghi file allowlist trong branch `ai/fix-*`, mở/cập nhật PR |
 
 Hệ quả cần demo: Triage Agent **không có** tool `deploy`; nếu Test Agent bị prompt injection từ nội dung trang web, nó cũng không có quyền deploy.
@@ -209,20 +211,20 @@ Hệ quả cần demo: Triage Agent **không có** tool `deploy`; nếu Test Age
 
 ### 4.5 Lớp LLM hoán đổi được: profile `cloud` / `local` [ĐÃ CHỐT hướng thiết kế, D9]
 
-Mục tiêu: đổi giữa OpenRouter và Ollama chỉ bằng đổi một profile, **không sửa code agent, Orchestrator, MCP server hay playbook**.
+Mục tiêu: đổi cấu hình provider mà không sửa code agent, Orchestrator, MCP server hay playbook. Profile đang chạy là `cloud` với Gemini API theo D16.
 
-**Cơ sở [CHƯA XÁC MINH trên bản cài]:** cả hai đều có endpoint tương thích OpenAI (Ollama: `http://127.0.0.1:11434/v1`, đã ghi ở mục 7.1; OpenRouter: `https://openrouter.ai/api/v1`), nên hai profile chủ yếu chỉ khác base URL, key và tên model.
+Spring gọi endpoint OpenAI-compatible của Gemini. Agent trên OpenClaw dùng provider Google. Profile Ollama đã có trong thiết kế cho D2.
 
 | Tham số                | Profile `local`              | Profile `cloud`                                                        |
 | ---------------------- | ---------------------------- | ---------------------------------------------------------------------- |
-| Base URL               | `http://127.0.0.1:11434/v1`  | `https://openrouter.ai/api/v1`                                         |
-| API key                | Không cần (hoặc giá trị giả) | `OPENROUTER_API_KEY` trong `.env`, **không commit**                    |
-| Model theo agent       | `qwen3:4b` (D4)              | ID model OpenRouter, chọn theo mục 7.5 (D12, chưa chốt)                |
+| Base URL               | `http://127.0.0.1:11434`  | `https://generativelanguage.googleapis.com/v1beta/openai` cho Spring |
+| API key                | Không cần (hoặc giá trị giả) | `GEMINI_API_KEY` trong `.env.local` và profile xác thực Google của OpenClaw |
+| Model theo agent       | `qwen3:4b` (D4)              | `google/gemini-3.5-flash-lite` trên OpenClaw |
 | Ngữ cảnh               | Đặt `num_ctx` (mục 7.3)      | Theo từng model, không có `num_ctx`                                    |
 | Tắt thinking của Qwen3 | Có (tham số của Ollama)      | Tùy model, phải kiểm tra riêng                                         |
 | Ép đầu ra JSON         | Structured output của Ollama | Tùy model; **luôn** validate schema + retry (mục 5.1) ở cả hai profile |
 | Điểm nghẽn             | VRAM/RAM                     | Request/phút, request/ngày, số dư tiền                                 |
-| Dữ liệu rời máy        | Không (phần LLM)             | Có: prompt đi qua OpenRouter và nhà cung cấp phía sau (mục 7.5)        |
+| Dữ liệu rời máy        | Không (phần LLM)             | Prompt đi đến Gemini API của Google |
 
 **Những thành phần gọi LLM** (chỉ hai nơi, nên chỉ hai nơi cần đọc profile): (1) các agent trên OpenClaw (cấu hình provider/model theo agent, **U1, U10 chưa xác minh**); (2) classifier + `EvalRunner` của repo `ci-failure-analyzer`. Orchestrator không dùng LLM.
 
@@ -237,7 +239,7 @@ Mục tiêu: đổi giữa OpenRouter và Ollama chỉ bằng đổi một profi
 
 - Profile đang chạy được ghi vào audit log mỗi lần chạy và hiện trong thông báo Telegram (ví dụ "LLM: cloud / model X").
 - Orchestrator không tự đổi profile. Registry quyết định `llm_profile` cho từng repo; `cloud` được phép nếu chủ dự án đã chấp nhận việc gửi dữ liệu ra ngoài, còn repo/log/secret nhạy cảm nên khai báo `local`.
-- Không bao giờ tự động chuyển từ `local` sang `cloud`. Chuyển tự động `cloud` → `local` khi gặp 429/402/timeout là tùy chọn [MỞ] (an toàn hơn về dữ liệu nhưng chậm trên máy yếu).
+- Không tự động đổi profile hoặc provider. Khi Gemini gặp lỗi, giữ nguyên provider theo D16.
 - Hợp đồng JSON (mục 5.1), validate schema và retry giữ nguyên ở cả hai profile; đây là lớp bảo đảm khi hai model cư xử khác nhau.
 - Sau mỗi lần đổi profile hoặc đổi model: chạy lại (1) thử tool calling với MCP server đơn giản (U8, U9) và (2) eval Triage trên `labels.json`. Số liệu ở mục 13 luôn ghi kèm profile và model, không trộn số liệu hai profile.
 
@@ -298,6 +300,11 @@ Output của Triage: `{"verdict": "APP_BUG|STALE_TEST|needs_human", "reason": ".
 
 ### 5.4 Fix Agent theo repo [ĐÃ CHỐT]
 
+- Cờ mặc định bật theo D17. Registry cũ thiếu allowlist sẽ có danh sách rỗng. CFA yêu cầu bằng chứng trỏ tới đúng một file và số dòng của file đó. Audit ghi quyết định, file và nhánh dự kiến. Fix Agent dùng Gemini trong workspace riêng và trả một đề xuất JSON. Chính sách OpenClaw chặn công cụ của agent.
+- Worker lấy ứng viên từ audit, xác nhận repo, nhánh gốc và SHA đã kiểm thử, rồi đọc đúng một file trong GitHub. CFA chỉ áp dụng đoạn thay thế có một vị trí khớp. Trước khi tạo nhánh và draft PR, CFA kiểm tra commit cha và toàn bộ diff. Migration V9 giữ SHA ứng viên và thông tin PR để thử lại cùng commit sau lỗi kết nối. Audit `FIX_PR_OPENED` đưa lượt chạy sang `FIX_PR_PENDING`.
+- V10 lưu lượt xác minh theo audit và SHA. CFA ghép Playwright từ đúng PR và Build image từ đúng nhánh fix, sau đó đối chiếu draft PR với GitHub. Staging dùng image theo SHA và lưu image ổn định trước khi chạy Playwright. Kết quả pass đưa run sang `FIX_REVIEW_PENDING` và gửi link draft PR qua Telegram. CFA khôi phục image trước kiểm thử.
+- Vòng tiếp theo cần bằng chứng lỗi trỏ đến cùng file trong allowlist. Với E2E, Triage xác nhận `APP_BUG`. CFA cập nhật nhánh của cùng draft PR theo fast-forward, kiểm tra toàn bộ diff và lưu SHA mới. Tối đa ba vòng tính cả ứng viên đầu tiên. Lỗi hạ tầng và lỗi thiếu bằng chứng được chuyển cho người xử lý.
+
 - **`APP_BUG` và Fix Agent tắt:** rollback staging về image ổn định đã ghi nhận, gửi bằng chứng qua Telegram. Khi bật, Fix Agent có thể thử bản sửa trong phạm vi file được phép. Nếu không có bản sửa hợp lệ, rollback và chuyển `NEEDS_HUMAN`.
 - **Deploy fail:** Analyzer phân loại lỗi và trả bằng chứng. Chỉ mở vòng sửa khi Fix Agent bật và Orchestrator xác nhận bằng chứng quy về file của repo thuộc allowlist. Lỗi GHCR auth, Docker daemon, provider hết quota hoặc thiếu bằng chứng chuyển `NEEDS_HUMAN`. Vòng sửa deploy chỉ tiêu thụ lượt khi thực hiện bản sửa repo.
 - Fix Agent tạo hoặc cập nhật PR trên `ai/fix-*`. Orchestrator lưu repo, run gốc, PR, branch, SHA ứng viên và số vòng. Chỉ dùng CI đúng repo/PR/SHA đang chờ để tiếp tục sau khi kiểm tra CI pass và image GHCR đúng SHA. Webhook trùng hoặc SHA đã bị thay thế không chạy lại deploy. Deploy lại staging và chạy E2E. CI fail, deploy fail hoặc E2E fail chỉ dẫn tới vòng tiếp nếu lỗi còn đủ điều kiện sửa.
@@ -305,9 +312,12 @@ Output của Triage: `{"verdict": "APP_BUG|STALE_TEST|needs_human", "reason": ".
 
 ### 5.5 Analyzer và thống kê Telegram
 
+- CFA xếp lỗi CI và deploy vào bảng `failure_analysis` cùng bộ bằng chứng đã lọc cố định. Analyzer dùng MCP chỉ đọc theo `analysis_id`, repo, run/attempt, SHA và audit ID khi có. CFA kiểm tra số dòng tham chiếu trước khi lưu kết quả. CI lưu một bản ghi cho mỗi workflow attempt, deploy lưu một bản ghi cho mỗi sự kiện `DEPLOY_FAILED`.
+
 - Analyzer Agent đọc log CI thất bại hoặc bằng chứng lỗi deploy từ log Docker/health check đã lọc. Tận dụng nhóm lỗi của classifier hiện có (`test`, `build`, `dependency`, `config_env`, `lint`, `deploy`, `other`) và lưu giai đoạn `ci` hoặc `deploy`. Trong từng nhóm, dùng mã nguyên nhân chuẩn hóa để phân biệt các lỗi thường gặp như xác thực GHCR, Docker daemon và health check. Triage giữ taxonomy riêng cho E2E. Khi bằng chứng thiếu, ghi kết quả chưa xác định để người dùng có thể xem run gốc.
 - CFA lưu kết quả vào PostgreSQL theo repo, run/attempt hoặc audit ID, SHA, giai đoạn, thời điểm, nhóm/mã nguyên nhân, tóm tắt và tham chiếu bằng chứng. CFA gửi cảnh báo theo sự kiện và tổng hợp số lần theo repo, khoảng thời gian, giai đoạn và nguyên nhân. Chỉ đếm một lần cho cùng giai đoạn và mã nguyên nhân trong một lượt pipeline, giữ chi tiết từng retry trong audit. Tin Telegram có khoảng thời gian, lỗi thường gặp, số lượt và link run/audit. Tần suất gửi định kỳ **[MỞ]**.
 - CFA gửi thông báo qua cấu hình người nhận của repo. Analyzer có quyền đọc dữ liệu đã lọc. Thông báo lỗi, bản tổng hợp và yêu cầu approve/reject production dùng luồng xử lý riêng.
+- Reviewer có thể gửi `/failure_stats` trong chat Telegram đã cấu hình để xem 7 ngày gần nhất, hoặc `/failure_stats 30` để đổi khoảng thời gian. Báo cáo cho repo demo lấy tối đa 10 nhóm lỗi đã được Analyzer xác nhận, kèm số lượt và link GitHub Actions mẫu. Lịch tự gửi vẫn mở.
 
 ## 6. Pipeline sinh test bằng AI (Test Agent)
 
@@ -426,7 +436,7 @@ Ngày 2026-11-25, Test Agent demo chuyển tạm sang Gemini Free Tier sau khi r
 - Audit log mọi lần gọi tool và mọi JSON giữa Orchestrator và agent.
 - Chạy OpenClaw và Playwright trong container, không dùng root.
 - Giới hạn vòng heal (3) và token mỗi lần chạy.
-- Test Agent chỉ push `ai/tests-*` qua tool giới hạn. Fix Agent mặc định tắt và chỉ push `ai/fix-*` khi repo bật. Backend kiểm tra toàn bộ diff của PR sửa. Secret, workflow CI, Dockerfile và cấu hình production nằm ngoài phạm vi sửa. Người duyệt và merge PR.
+- Test Agent chỉ push `ai/tests-*` qua tool giới hạn. Fix Agent mặc định bật và luồng sửa chỉ dùng `ai/fix-*` cùng allowlist file. Backend kiểm tra toàn bộ diff của PR sửa. Secret, workflow CI, Dockerfile và cấu hình production nằm ngoài phạm vi sửa. Người duyệt và merge PR.
 - Analyzer chỉ đọc log đã lọc của repo/run được giao. CFA gửi Telegram và chỉ gửi tóm tắt, số liệu, bằng chứng đã lọc hoặc link run/audit. Lỗi ghi audit hoặc thiếu bằng chứng không được coi là phê duyệt production.
 - Rút gọn lỗi (~800 ký tự) trước khi trả về agent để tiết kiệm token.
 - Token GHCR trên máy staging chỉ có quyền đọc.

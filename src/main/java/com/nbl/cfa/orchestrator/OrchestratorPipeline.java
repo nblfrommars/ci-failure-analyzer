@@ -6,7 +6,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -17,19 +16,15 @@ public class OrchestratorPipeline {
 
     private static final Set<String> TRIAGE_VERDICTS = Set.of("APP_BUG", "STALE_TEST", "needs_human");
     private static final int MAX_HEAL_ROUNDS = 3;
-    private static final Pattern PRIVATE_LOG_LINE = Pattern.compile(
-            "(?im)^.*(?:authorization|cookie|password|passwd|secret|api[-_ ]?key|token|private[-_ ]?key)"
-            + "\\s*[\"']?\\s*[:=].*$");
-    private static final Pattern CREDENTIAL = Pattern.compile(
-            "(?i)(?:gh[pousr]_|github_pat_|sk-|AIza|AKIA)[a-z0-9_-]{12,}|[0-9]{7,12}:[a-z0-9_-]{30,}"
-            + "|https?://[^/\\s@]+:[^/\\s@]+@");
 
     private final OrchestratorCoordinator coordinator;
     private final StaleTestSupport staleTests;
+    private final FixEligibility fix;
 
-    public OrchestratorPipeline(OrchestratorCoordinator coordinator, StaleTestSupport staleTests) {
+    public OrchestratorPipeline(OrchestratorCoordinator coordinator, StaleTestSupport staleTests, FixEligibility fix) {
         this.coordinator = coordinator;
         this.staleTests = staleTests;
+        this.fix = fix;
     }
 
     public synchronized OrchestratorContext run(OrchestratorContext context,
@@ -157,10 +152,7 @@ public class OrchestratorPipeline {
     }
 
     private String cleanEvidence(String text, int limit) {
-        String cleaned = LogCleaner.normalize(text).replace('\r', '\n');
-        cleaned = PRIVATE_LOG_LINE.matcher(cleaned).replaceAll("[redacted]");
-        cleaned = CREDENTIAL.matcher(cleaned).replaceAll("[redacted]");
-        return LogCleaner.truncateTail(cleaned, limit);
+        return LogCleaner.truncateTail(LogCleaner.redactSensitive(text), limit);
     }
 
     private String verifiedImage(AgentTask task, JsonNode payload) {
@@ -187,6 +179,17 @@ public class OrchestratorPipeline {
             }
             JsonNode verdict = triage.verdict();
             if (!"STALE_TEST".equals(verdict.path("verdict").asText())) {
+                if ("APP_BUG".equals(verdict.path("verdict").asText())) {
+                    var audit = ((ObjectNode) verdict).deepCopy();
+                    String repo = Objects.toString(triageTemplate.input().get("repo_full_name"), null);
+                    var decision = fix.appBug(repo, context.auditRunId(), evidence);
+                    var eligibility = audit.putObject("fix_eligibility")
+                            .put("eligible", decision.eligible()).put("reason", decision.reason());
+                    if (decision.eligible()) {
+                        eligibility.put("file", decision.file()).put("branch", decision.branch());
+                    }
+                    verdict = audit;
+                }
                 return coordinator.routeTriage(context, verdict, rollbackTask, healTemplate).context();
             }
             ObjectNode audit = evidence.objectNode().put("heal_round", Math.min(round + 1, MAX_HEAL_ROUNDS))

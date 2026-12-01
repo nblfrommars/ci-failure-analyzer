@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ci-failure-analyzer.local/schemas/analyzer-output.schema.json",
+  "title": "Analyzer log classification",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["stage", "error_type", "cause_code", "reason", "evidence_lines"],
+  "properties": {
+    "stage": { "enum": ["ci", "deploy"] },
+    "error_type": { "enum": ["test", "build", "dependency", "config_env", "lint", "deploy", "other"] },
+    "cause_code": {
+      "enum": [
+        "test_assertion", "test_timeout", "compiler_error", "bundle_error", "package_resolution",
+        "lockfile_mismatch", "missing_config", "runtime_version", "lint_violation", "registry_auth",
+        "registry_pull", "docker_daemon", "healthcheck_failed", "provider_rate_limit", "runner_failure",
+        "network_error", "unclassified"
+      ]
+    },
+    "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "evidence_lines": {
+      "type": "array",
+      "items": { "type": "integer", "minimum": 1, "maximum": 80 },
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true
+    },
+    "is_flaky": { "type": "boolean" }
+  },
+  "if": { "properties": { "stage": { "const": "deploy" } } },
+  "then": {
+    "properties": { "error_type": { "const": "deploy" } },
+    "not": { "required": ["is_flaky"] }
+  }
+}

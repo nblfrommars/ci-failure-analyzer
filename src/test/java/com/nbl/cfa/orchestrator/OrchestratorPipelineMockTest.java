@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.List;
 import java.nio.file.Path;
 import com.nbl.cfa.github.GitHubApiClient;
-import com.nbl.cfa.repo.RepoConfig;
+import com.nbl.cfa.repo.RepoRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -49,7 +49,8 @@ class OrchestratorPipelineMockTest {
         MockitoAnnotations.openMocks(this);
         OrchestratorCoordinator coordinator = new OrchestratorCoordinator(agentClient,
                 new OrchestratorStateMachine(), auditStore, jsonMapper);
-        pipeline = new OrchestratorPipeline(coordinator, staleTests);
+        pipeline = new OrchestratorPipeline(coordinator, staleTests,
+                new FixEligibility(new RepoRegistry(Path.of("config/repos.yml"))));
     }
 
     @Test
@@ -242,7 +243,7 @@ class OrchestratorPipelineMockTest {
     }
 
     private StaleTestSupport.Spec mockHeal(String validation) throws Exception {
-        var repo = new RepoConfig("nblfrommars/ci-sandbox", true, "local", null, null, null);
+        var repo = new RepoRegistry(Path.of("config/repos.yml")).find("nblfrommars/ci-sandbox").orElseThrow();
         var spec = new StaleTestSupport.Spec(repo, 99, 123, "counter.spec.ts", Path.of("counter.spec.ts"), ORIGINAL);
         when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", """
                 {"output":{"image":"%s","health":"healthy","url":"%s","previous_image":"%s"}}
@@ -314,6 +315,28 @@ class OrchestratorPipelineMockTest {
         return pipeline.run(initial(), task("deploy"), task("test"), task("triage"),
                 new AgentTask("run-rollback", "deploy", Map.of("action", "rollback")),
                 new AgentTask("run-heal", "test", Map.of("action", "heal")));
+    }
+
+    @Test
+    void recordsAnEligibleFixCandidateFromTheTestFailureInAudit() {
+        when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", "{}"));
+        var failedTest = reply("""
+                {"task_id":"run-test","status":"failed","summary":"Playwright failed",
+                 "output":{"passed":false,"failures":[{"title":"app","error":"Error at app/src/App.tsx:4:1"}]}}
+                """);
+        when(agentClient.call(eq("test"), any())).thenReturn(failedTest);
+        when(agentClient.call(eq("triage"), any())).thenReturn(triageReply("APP_BUG"));
+        var result = pipeline.run(initial(), task("deploy"), task("test"),
+                new AgentTask("run-triage", "triage", Map.of("repo_full_name", "nblfrommars/ci-sandbox")),
+                new AgentTask("run-rollback", "deploy", Map.of("action", "rollback")), task("test"));
+        assertEquals(OrchestratorState.NEEDS_HUMAN, result.run().state());
+        var payload = ArgumentCaptor.forClass(String.class);
+        verify(auditStore).recordTransition(eq(7L), eq(OrchestratorState.TRIAGING),
+                eq(OrchestratorEvent.TRIAGE_APP_BUG), eq(OrchestratorState.ROLLING_BACK),
+                eq("triage"), eq("ok"), payload.capture());
+        var decision = jsonMapper.readTree(payload.getValue()).path("fix_eligibility");
+        assertEquals("app/src/App.tsx", decision.path("file").asText());
+        assertEquals("ai/fix-7", decision.path("branch").asText());
     }
 
     private AgentInvocationResult testReply(String taskId, boolean passed) {

@@ -1,5 +1,6 @@
 package com.nbl.cfa.orchestrator;
 
+import com.nbl.cfa.worker.LogCleaner;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -143,7 +144,17 @@ public class OrchestratorCoordinator {
                                        OrchestratorEvent successEvent,
                                        OrchestratorEvent failureEvent) {
         String agentId = resolveAgent(task.task());
-        AgentInvocationResult result = agentClient.call(agentId, task);
+        boolean deploy = failureEvent == OrchestratorEvent.DEPLOY_FAILED;
+        AgentInvocationResult result;
+        try {
+            result = agentClient.call(agentId, task);
+        } catch (IllegalStateException e) {
+            if (!deploy) {
+                throw e;
+            }
+            var next = transition(context, failureEvent, agentId, "cli_error", null);
+            return new AgentStep(next, null);
+        }
         String status = result.payload() == null ? "" : result.payload().path("status").asText("");
         boolean success = !result.timedOut()
                 && result.exitCode() == 0
@@ -151,9 +162,30 @@ public class OrchestratorCoordinator {
                 && ("ok".equalsIgnoreCase(status)
                 || "passed".equalsIgnoreCase(status)
                 || "completed".equalsIgnoreCase(status));
+        JsonNode audit = !success && deploy ? deployFailure(task, result.payload()) : result.payload();
         OrchestratorContext next = transition(context, success ? successEvent : failureEvent, agentId,
-                success ? "ok" : "failed", result.payload());
+                success ? "ok" : deploy && result.timedOut() ? "timeout" : "failed", audit);
         return new AgentStep(next, result);
+    }
+
+    private JsonNode deployFailure(AgentTask task, JsonNode reply) {
+        var audit = jsonMapper.createObjectNode();
+        if (reply == null || !task.taskId().equals(reply.path("task_id").asText())) {
+            return audit;
+        }
+        audit.put("task_id", task.taskId());
+        if (reply.path("summary").isTextual()) {
+            audit.put("summary", LogCleaner.truncateCharacters(
+                    LogCleaner.redactSensitive(reply.path("summary").asText()), 1000));
+        }
+        var evidence = audit.putObject("output");
+        JsonNode output = reply.path("output");
+        for (String key : java.util.List.of("log", "error")) {
+            if (output.path(key).isTextual()) {
+                evidence.put(key, LogCleaner.truncateTail(LogCleaner.redactSensitive(output.path(key).asText()), 3000));
+            }
+        }
+        return audit;
     }
 
     private AgentTask boundHealRounds(AgentTask task) {

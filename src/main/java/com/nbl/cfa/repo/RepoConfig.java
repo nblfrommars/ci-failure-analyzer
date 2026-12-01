@@ -1,7 +1,6 @@
 package com.nbl.cfa.repo;
 
 import java.nio.file.Path;
-import java.util.Map;
 
 public record RepoConfig(
         String repoFullName,
@@ -9,7 +8,8 @@ public record RepoConfig(
         String llmProfile,
         Features features,
         Deploy deploy,
-        Test test) {
+        Test test,
+        FixPolicy fix) {
 
     public record Features(boolean triage, boolean deploy, boolean test) {
     }

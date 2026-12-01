@@ -18,6 +18,11 @@ spring:
   flyway:
     enabled: true
 
+  task:
+    scheduling:
+      pool:
+        size: 5
+
   rabbitmq:
     host: localhost
     port: 5672
@@ -39,13 +44,15 @@ github:
   private-key-path: ${GITHUB_APP_PRIVATE_KEY_PATH:}
 
 cfa:
+  analyzer:
+    enabled: ${CFA_ANALYZER_ENABLED:true}
   repos:
     file: ${CFA_REPOS_FILE:config/repos.yml}
   llm:
-    profile: ${LLM_PROFILE:local}
-    base-url: ${LLM_BASE_URL:http://localhost:11434}
-    api-key: ${LLM_API_KEY:}
-    model: ${LLM_MODEL:qwen3:4b}
+    profile: ${LLM_PROFILE:cloud}
+    base-url: ${LLM_BASE_URL:https://generativelanguage.googleapis.com/v1beta/openai}
+    api-key: ${GEMINI_API_KEY:${LLM_API_KEY:}}
+    model: ${LLM_MODEL:gemini-3.5-flash-lite}
     timeout-seconds: ${LLM_TIMEOUT_SECONDS:300}
 
   eval:

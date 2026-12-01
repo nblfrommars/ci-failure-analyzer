@@ -11,6 +11,9 @@ public interface TelegramClient {
 
     void answerCallback(String callbackId, String text);
 
-    record Update(long updateId, String callbackId, long chatId, long reviewerId, String data) {
+    record Update(long updateId, String callbackId, long chatId, long reviewerId, String data, String messageText) {
+        public Update(long updateId, String callbackId, long chatId, long reviewerId, String data) {
+            this(updateId, callbackId, chatId, reviewerId, data, "");
+        }
     }
 }

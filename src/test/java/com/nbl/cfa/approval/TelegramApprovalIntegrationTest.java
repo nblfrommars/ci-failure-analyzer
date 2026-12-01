@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.UUID;
+import com.nbl.cfa.analyzer.FailureAnalysisStore;
 import com.nbl.cfa.orchestrator.OpenClawAgentClient;
 import com.nbl.cfa.orchestrator.OrchestratorAuditStore;
 import com.nbl.cfa.orchestrator.OrchestratorCoordinator;
@@ -46,7 +47,7 @@ class TelegramApprovalIntegrationTest {
         var store = new TelegramApprovalStore(jdbc);
         var json = JsonMapper.builder().build();
         var coordinator = new OrchestratorCoordinator(mock(OpenClawAgentClient.class), new OrchestratorStateMachine(),
-                new OrchestratorAuditStore(jdbc), json);
+                new OrchestratorAuditStore(jdbc, mock(FailureAnalysisStore.class)), json);
         var service = new TelegramApprovalService(store, mock(TelegramClient.class), coordinator, json, "demo/repo", 42, 99, 30);
         var tx = new TransactionTemplate(new JdbcTransactionManager(dataSource));
         String image = "ghcr.io/demo/repo:sha-" + "a".repeat(40);
@@ -88,7 +89,7 @@ class TelegramApprovalIntegrationTest {
     }
 
     private void verifyRollbackNotification(JdbcClient jdbc, TransactionTemplate tx, String baseline) {
-        var audit = new OrchestratorAuditStore(jdbc);
+        var audit = new OrchestratorAuditStore(jdbc, mock(FailureAnalysisStore.class));
         long run = audit.createRunIfAbsent("rollback-run", "demo/repo", 151L, 2,
                 OrchestratorState.TESTING, "local", "fixture").orElseThrow();
         tx.executeWithoutResult(status -> {

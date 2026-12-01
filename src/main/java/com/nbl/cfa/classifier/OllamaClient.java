@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Gọi Ollama /api/chat với structured output (format = JSON schema).
+ * Gọi LLM theo profile, dùng API Ollama hoặc API tương thích OpenAI.
  */
 @Component
 public class OllamaClient {
@@ -28,10 +28,10 @@ public class OllamaClient {
     private final JsonMapper jsonMapper;
     private final HttpClient http = HttpClient.newHttpClient();
 
-    public OllamaClient(@Value("${cfa.llm.profile:local}") String profile,
-                        @Value("${cfa.llm.base-url:http://localhost:11434}") String baseUrl,
+    public OllamaClient(@Value("${cfa.llm.profile}") String profile,
+                        @Value("${cfa.llm.base-url}") String baseUrl,
                         @Value("${cfa.llm.api-key:}") String apiKey,
-                        @Value("${cfa.llm.model:qwen3:4b}") String model,
+                        @Value("${cfa.llm.model}") String model,
                         @Value("${cfa.llm.timeout-seconds:300}") long timeoutSeconds,
                         JsonMapper jsonMapper) {
         if (!profile.equals("local") && !profile.equals("cloud")) {
@@ -86,11 +86,10 @@ public class OllamaClient {
             throw new IllegalStateException("Không gọi được LLM profile " + profile + " tại " + baseUrl, e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Bị ngắt khi gọi Ollama", e);
+            throw new IllegalStateException("Bị ngắt khi gọi LLM", e);
         }
         if (response.statusCode() != 200) {
-            throw new IllegalStateException("LLM profile " + profile + " trả về HTTP " + response.statusCode()
-                    + ": " + response.body());
+            throw new IllegalStateException("LLM profile " + profile + " trả về HTTP " + response.statusCode());
         }
 
         String content;

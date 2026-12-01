@@ -94,8 +94,8 @@ public class FailureClassifier {
 
     public ClassificationResult classify(Input input) {
         // Bỏ dòng trống rồi đánh số, để mô hình chỉ cần trả về số dòng thay vì chép lại văn bản.
-        List<String> lines = Arrays.stream(
-                        LogCleaner.truncateTail(input.excerpt(), MAX_PROMPT_LOG_CHARS).split("\n"))
+        String excerpt = LogCleaner.redactSensitive(input.excerpt());
+        List<String> lines = Arrays.stream(LogCleaner.truncateTail(excerpt, MAX_PROMPT_LOG_CHARS).split("\n"))
                 .filter(l -> !l.isBlank())
                 .map(String::stripTrailing)
                 .toList();
@@ -105,8 +105,9 @@ public class FailureClassifier {
             numbered.append('L').append(i + 1).append(": ").append(lines.get(i)).append('\n');
         }
 
+        String step = input.failedStep() == null ? "unknown" : LogCleaner.redactSensitive(input.failedStep());
         String userPrompt = "/no_think\n"
-                + "Failed step: " + (input.failedStep() == null ? "unknown" : input.failedStep()) + "\n"
+                + "Failed step: " + step + "\n"
                 + "Job final status: " + input.finalJobStatus() + "\n"
                 + "Flaky detected by rule: " + input.flaky() + "\n\n"
                 + "Log excerpt:\n```\n" + numbered + "```";
