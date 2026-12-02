@@ -74,7 +74,9 @@ cfa:
   production:
     enabled: ${CFA_PRODUCTION_ENABLED:false}
     instance-id: ${CFA_PRODUCTION_INSTANCE_ID:}
+    document: ${CFA_PRODUCTION_DOCUMENT:CfaDeployCiSandboxProduction}
     document-version: ${CFA_PRODUCTION_DOCUMENT_VERSION:1}
+    aws-profile: ${CFA_PRODUCTION_AWS_PROFILE:cfa-production}
     aws-executable: ${CFA_PRODUCTION_AWS_EXECUTABLE:aws}
   testgen:
     demo-repo: ${CFA_TESTGEN_DEMO_REPO:${CFA_ORCHESTRATOR_DEMO_REPO:nblfrommars/ci-sandbox}}

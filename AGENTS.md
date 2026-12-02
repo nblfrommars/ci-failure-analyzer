@@ -196,6 +196,8 @@ Hệ quả cần demo: Triage Agent **không có** tool `deploy`; nếu Test Age
 
 Production EC2 của `ci-sandbox` do worker Spring Boot của CFA điều phối qua AWS CLI, với profile `cfa-production` và document SSM cố định. Quyền của các agent OpenClaw chỉ áp dụng trong phạm vi staging và các công cụ đã liệt kê. Cờ production mặc định tắt. Yêu cầu Telegram cho production ràng buộc instance, phiên bản document, SHA và digest do CFA xác minh từ Docker staging trước và sau Playwright. CFA chỉ xử lý yêu cầu mới có xác nhận của reviewer. Khi không xác minh được SSM đã nhận hoặc hoàn tất lệnh, worker ghi `NEEDS_HUMAN` và giữ luồng production chờ đối chiếu audit.
 
+Ca nghiệm thu rollback dùng cặp document `CfaVerifyCiSandboxRollback` và profile `cfa-rollback-smoke` với quyền riêng trên EC2 demo. Worker chỉ nhận các yêu cầu đã duyệt cho document đang chọn. Telegram nhận diện rõ đích thử. Cặp production vẫn là mặc định của cấu hình.
+
 ### 4.3 Giao tiếp giữa các agent
 
 - **Nguyên tắc [ĐÃ CHỐT]:** các agent không nói chuyện trực tiếp với nhau. Orchestrator giao việc bằng JSON, nhận kết quả, rồi quyết định giao việc tiếp. Ví dụ: Test Agent trả danh sách lỗi → Orchestrator chuyển cho Triage Agent → Triage trả verdict → Orchestrator gọi Deploy Agent (rollback) hoặc Test Agent (heal). Lý do: dễ log và debug, khoanh vùng prompt injection, model local nhỏ điều phối kém.

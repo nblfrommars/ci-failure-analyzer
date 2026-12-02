@@ -16,13 +16,20 @@ public record ProductionTarget(
         @Value("${cfa.production.aws-profile:cfa-production}") String awsProfile,
         @Value("${cfa.production.aws-executable:aws}") String awsExecutable) {
 
+    public static final String ROLLBACK_DOCUMENT = "CfaVerifyCiSandboxRollback";
+
     public ProductionTarget {
         if (enabled && (!"nblfrommars/ci-sandbox".equals(repo) || !"ap-southeast-2".equals(region)
-                || !instanceId.matches("i-[0-9a-f]{17}") || !"CfaDeployCiSandboxProduction".equals(document)
-                || !documentVersion.matches("[1-9][0-9]*") || !"cfa-production".equals(awsProfile)
+                || !instanceId.matches("i-[0-9a-f]{17}") || !validDocumentProfile(document, awsProfile)
+                || !documentVersion.matches("[1-9][0-9]*")
                 || awsExecutable.isBlank())) {
             throw new IllegalArgumentException("Invalid ci-sandbox production target");
         }
+    }
+
+    private static boolean validDocumentProfile(String document, String profile) {
+        return ("CfaDeployCiSandboxProduction".equals(document) && "cfa-production".equals(profile))
+                || (ROLLBACK_DOCUMENT.equals(document) && "cfa-rollback-smoke".equals(profile));
     }
 
     public boolean enabledFor(Object repoFullName) {

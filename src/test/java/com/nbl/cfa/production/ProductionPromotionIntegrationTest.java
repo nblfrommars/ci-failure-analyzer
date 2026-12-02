@@ -103,6 +103,24 @@ class ProductionPromotionIntegrationTest {
     }
 
     @Test
+    void smokeWorkerOnlyClaimsApprovalForTheSmokeDocument() {
+        var smoke = new ProductionTarget(true, REPO, "ap-southeast-2", INSTANCE,
+                ProductionTarget.ROLLBACK_DOCUMENT, "1", "cfa-rollback-smoke", "fake-aws");
+        long production = approval("normal-approval", binding(), "APPROVED", false);
+        var smokeBinding = json.createObjectNode();
+        smoke.bind(smokeBinding, DIGEST);
+        long rollback = approval("smoke-approval", smokeBinding, "APPROVED", false);
+        when(cli.run(anyList(), eq(25))).thenReturn(json.writeValueAsString(COMMAND));
+
+        new ProductionWorker(jobs, smoke, cli, json).run();
+
+        assertEquals("PROMOTE_APPROVED", state(production));
+        assertEquals("PRODUCTION_DEPLOYING", state(rollback));
+        verify(cli).run(argThat(args -> args.contains(ProductionTarget.ROLLBACK_DOCUMENT)
+                && args.contains("cfa-rollback-smoke")), eq(25));
+    }
+
+    @Test
     void recordsConfirmedRollbackAndDoesNotReplayTheSend() {
         long run = approval("rollback", binding(), "APPROVED", false);
         when(cli.run(anyList(), eq(25))).thenReturn(json.writeValueAsString(COMMAND),
