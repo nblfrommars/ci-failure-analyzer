@@ -25,6 +25,7 @@ class RepoRegistryTest {
         assertEquals("http://127.0.0.1:5173", config.deploy().stagingUrl());
         assertTrue(config.fix().enabled());
         assertTrue(config.fix().allowsChange("ai/fix-12", "app/src/App.tsx"));
+        assertTrue(config.fix().allowsChange("ai/fix-12", "app/backend/server.mjs"));
         assertFalse(config.fix().allowsChange("main", "app/src/App.tsx"));
         assertFalse(config.fix().allowsChange("ai/fix-12", "app/src/main.tsx"));
     }
@@ -34,7 +35,7 @@ class RepoRegistryTest {
         Path file = directory.resolve("repos.yml");
         String source = Files.readString(Path.of("config/repos.yml")).replace("\r\n", "\n");
         String legacy = source.replace("      fix_agent_enabled: true\n", "")
-                .replace("    fix:\n      allowed_files:\n        - app/src/App.tsx\n        - app/src/App.css\n", "");
+                .replaceFirst("(?m)^    fix:\\n(?: {6,}[^\\n]*\\n)+", "");
         Files.writeString(file, legacy);
         var defaults = new RepoRegistry(file).find("nblfrommars/ci-sandbox").orElseThrow().fix();
         assertTrue(defaults.enabled());
