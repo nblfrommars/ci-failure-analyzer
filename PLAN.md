@@ -6,12 +6,13 @@
 
 ## 1. Mục tiêu cuối cùng
 
-- [ ] Có demo multi-agent CI/CD chạy được với Deploy, Test, Triage. Bổ sung Analyzer đọc log và gửi thống kê qua CFA.
-- [x] Có hai profile LLM `cloud`/`local`; profile được chọn theo cấu hình repo. `cloud` được phép cho demo khi chủ dự án chấp nhận dữ liệu rời máy; `local` vẫn sẵn sàng cho dữ liệu nhạy cảm/bảo mật.
-- [ ] Orchestrator điều phối bằng code/state machine, không để các agent gọi trực tiếp nhau.
-- [ ] Có đủ 3 nhánh demo: pass, `APP_BUG`, `STALE_TEST`.
-- [ ] Production luôn cần người duyệt qua Telegram. Test Agent chỉ sửa vùng `ai-generated/`, push bản đã pass lên `ai/tests-*` và mở/cập nhật PR cho người duyệt.
-- [ ] Fix Agent mặc định bật theo repo theo D17. Kiểm thử `APP_BUG` và deploy fail đủ điều kiện với PR `ai/fix-*` và giới hạn 3 vòng riêng cho mỗi nhánh.
+- [x] Có demo multi-agent CI/CD với Deploy, Test, Triage và Analyzer. CFA gửi cảnh báo và trả thống kê bằng `/failure_stats`. Xem [DEMO.md](DEMO.md).
+- [x] Có cấu hình profile LLM `cloud`/`local`. Luồng demo đã nghiệm thu dùng Gemini API theo D16.
+- [ ] Chốt profile dùng khi bảo vệ theo D10. Kiểm thử lại tool calling và toàn luồng Ollama khi có môi trường phù hợp.
+- [x] Orchestrator Spring Boot điều phối các bước bằng state machine và ghi audit.
+- [x] Có đủ bằng chứng cho ba nhánh demo: pass (audit `74`), `APP_BUG` (audit `57`) và `STALE_TEST` (audit `52`).
+- [x] Production yêu cầu người duyệt qua Telegram. Nhánh heal chỉ sửa spec trong `ai-generated/` và push bản đã pass lên `ai/tests-*` để người duyệt PR. Đã nghiệm thu qua audit `74`, `78–80` và PR `#11`.
+- [x] Fix Agent mặc định bật theo repo theo D17. `APP_BUG` và deploy fail đủ điều kiện đã mở PR `ai/fix-*` và qua kiểm định trước review (audit `60` và `73`). Giới hạn ba vòng đã được kiểm thử với fixture, vòng sửa lặp frontend đã chạy qua webhook thật.
 
 ## 2. Hiện trạng đã xác nhận
 
@@ -25,7 +26,7 @@
 - [x] Ghi nhận hướng phát triển tạm thời bằng `cloud`: dùng OpenRouter ở các lượt đầu, sau đó chuyển riêng Test Agent demo sang Gemini Free Tier.
 - [x] Kiểm thử cloud inference: OpenRouter đã trả lời thành công với model `cohere/north-mini-code:free` qua OpenClaw TUI.
 - [x] Ngày 2026-11-25: cấu hình riêng Test Agent dùng `google/gemini-3.5-flash-lite` Free Tier và xác minh gọi model, chạy Playwright, mở PR thật. Xem mốc kiểm thử bên dưới.
-- [ ] Còn thiếu playbook Deploy/Test hoàn chỉnh, webhook/pipeline ghép end-to-end, Telegram và demo 3 nhánh; Orchestrator, staging compose, CI build/push và audit log đã có.
+- [x] Đã có playbook Deploy/Test, pipeline webhook end-to-end, Telegram và bằng chứng ba nhánh demo. Xem phần nghiệm thu 2026-11-30 và 2026-12-02.
 - [x] U2 hoàn tất: gọi agent `main` qua Gateway thành công với provider `openrouter-cloud`, model `cohere/north-mini-code:free`; trả `OK`, thời gian khoảng 9.9 giây, chi phí lượt thử `0`.
 - [x] Kiểm tra local inference: `qwen3:4b` đã trả lời được, nhưng không tuân thủ yêu cầu trả lời chính xác và suy diễn nhầm OpenClaw thành OpenCL; cần đánh giá instruction-following/tool calling trước khi dựng agent.
 - [x] Kiểm tra bản cài OpenClaw: ban đầu chưa có trong `PATH`, sau đó đã cài và xác nhận `OpenClaw 2026.11.5`.
@@ -37,7 +38,7 @@
 
 - [x] Kiểm tra bản cài và lệnh `openclaw --help`: CLI hoạt động và có lệnh `agents`, `agent`, `gateway`.
 - [x] Xác định và cài OpenClaw CLI `2026.11.5` qua npm.
-- [ ] Nâng Node lên phiên bản được OpenClaw hỗ trợ (`24.16+`); OpenClaw hiện đã cài nhưng môi trường vẫn cần được chuẩn hóa.
+- [x] Node local `26.13.1` đáp ứng `engines.node` của OpenClaw `2026.11.5` (`>=24.16.0 <25 || >=26.1.0`).
 - [x] Xác minh U2 hoàn chỉnh: `openclaw agent --agent main` gọi thành công qua Gateway.
 - [x] Xác minh cú pháp quản lý MCP của OpenClaw `2026.11.5`: có `mcp add`, `list`, `probe`, `reload`; các MCP server cần thiết đã được cấu hình và probe.
 - [x] Tạo, đăng ký và probe MCP smoke test `smoke-test`; OpenClaw đã nhìn thấy 1 tool (`ping`).
@@ -46,7 +47,7 @@
 - [x] Cài dependency, đăng ký và probe `readonly-mcp`; OpenClaw đã nhìn thấy 2 tool.
 - [x] Tạo runtime/session mới và kiểm thử `readonly-mcp__get_build_status` thành công với `nblfrommars/ci-sandbox`, run `42751785320`; tool trả đúng trạng thái `failure`, branch, SHA và PR.
 - [x] Kiểm thử `readonly-mcp__get_logs` thành công sau khi quota reset; tool trả JSON ngắn cho run `42751785320`.
-- [ ] Ghi lại phiên bản OpenClaw, Playwright MCP và Ollama vào tài liệu dự án.
+- [x] Ghi phiên bản đã xác minh: OpenClaw `2026.11.5`, Playwright MCP `0.0.86` và Ollama `0.40.19`.
 - [x] Chốt D6: Orchestrator mở rộng Spring Boot hiện có; không dùng Spring AI ở lớp Orchestrator vì Orchestrator không gọi LLM. MCP server tiếp tục viết bằng Python.
 - [ ] Thử tool calling của `qwen3:4b` với một MCP server tối giản trước khi dựng đủ agent.
 - [ ] Đặt cấu hình tài nguyên ban đầu: `num_ctx`, chạy tuần tự, `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_NUM_PARALLEL=1`.
@@ -56,7 +57,7 @@
 - [x] Chốt `ci-sandbox` là app mục tiêu và staging chạy trên máy local.
 - [x] Bổ sung/chốt `Dockerfile` cho app mục tiêu; `ci-sandbox/app/Dockerfile` đã build thành công trên GitHub Actions.
 - [x] Tạo `deploy/staging.yml`, health check và cơ chế truyền image tag qua `CI_SANDBOX_IMAGE`; đã pull image SHA `eacecc2de832c71e546f94ee2af0050448590427` và start container staging thành công.
-- [ ] Thêm các `data-testid` cần thiết cho luồng demo.
+- [x] Luồng counter hiện có `data-testid="counter-button"` và spec Playwright đã chạy. Bổ sung selector cho màn hình API khi triển khai màn hình đó.
 - [x] `build-image.yml` đã build/push GHCR theo SHA. GitHub App đã gửi `workflow_run` về CFA. Việc ghép hai workflow cùng SHA nằm trong checklist 2026-11-30.
 - [x] Cấu hình staging chỉ `docker pull` image từ GHCR, không build lại local.
 
@@ -65,8 +66,8 @@
 - [x] `readonly-mcp`: đã tạo/probe `get_build_status`, `get_logs`; đang dùng cho Triage Agent.
 - [x] `deploy-mcp`: đã đăng ký/probe thành công với 3 tool; agent Deploy đã kiểm thử `health_check`, `deploy` và `rollback` thành công. Rollback từ image `78b631c65228985bda1d21bc96d457e2110fc7b5` về `eacecc2de832c71e546f94ee2af0050448590427`.
 - [x] `testgen-mcp`: đã tạo, đăng ký và probe thành công 3 tool; `run_tests` cố định Playwright. `open_pr` dùng endpoint Spring và GitHub App installation token, đã xác minh mở PR thật trên repo demo với branch `ai/tests-*` và file `app/e2e/tests/ai-generated/*.ts`.
-- [ ] Giới hạn `write_test` vào `e2e/tests/ai-generated/*.ts`; resolve path và từ chối path ngoài allowlist.
-- [ ] `run_tests` trả JSON gọn, lỗi tối đa khoảng 800 ký tự.
+- [x] `write_test` resolve path và chỉ chấp nhận file `.ts` nằm trực tiếp trong `app/e2e/tests/ai-generated/`.
+- [x] `run_tests` trả dữ liệu cấu trúc, cắt phần output và từng thông báo lỗi ở 800 ký tự.
 - [x] Đăng ký `@playwright/mcp` 0.0.86 vào OpenClaw 2026.11.5. Chỉ cấp `browser_navigate`, `browser_snapshot`, `browser_click` và `browser_close` cho Test Agent. Browser headless dùng profile cô lập và cấu hình origin staging cổng 5173.
 - [ ] Kiểm thử từng MCP server độc lập bằng MCP Inspector.
 
@@ -76,22 +77,24 @@
 - [x] Cấu hình OpenRouter cho profile `cloud` với endpoint custom `openrouter-cloud`, model `cohere/north-mini-code:free` và alias `cloud`; inference thực tế đã thành công.
 - [x] Dựng workspace riêng cho Deploy Agent, Test Agent, Triage Agent.
 - [x] Cấp đúng MCP server cho từng agent; không cấp `deploy` cho Triage.
-- [ ] Không cấp `sessions_send`/`sessions_spawn` nếu vẫn giữ D8.
-- [ ] Viết và kiểm thử riêng playbook Deploy.
-- [ ] Viết và kiểm thử riêng playbook Test theo luồng PLAN → EXPLORE → GENERATE → VALIDATE → HEAL.
+- [ ] Đối chiếu cấu hình quyền `sessions_send`/`sessions_spawn` của từng agent theo D8.
+- [x] Playbook Deploy đã có và đã chạy `health_check`, deploy, rollback qua OpenClaw.
+- [x] Playbook Test đã có. Sinh/chạy Playwright và heal locator đã được kiểm chứng qua các lượt riêng, với PR `#9` và `#11`.
 - [x] Viết và kiểm thử riêng playbook Triage cho `APP_BUG` / `STALE_TEST` / `needs_human`.
-- [ ] Mỗi agent phải chạy đúng nhiệm vụ qua chat trước khi ghép vào pipeline.
+- [x] Đã gọi riêng Deploy, Test, Triage, Analyzer và Fix để kiểm chứng nhiệm vụ trước khi nghiệm thu luồng tích hợp tương ứng.
 
 ### P1 — Orchestrator và pipeline
 
 - [x] Có schema JSON task/result và adapter OpenClaw đọc phản hồi JSON.
-- [ ] Áp validation đầy đủ cho dữ liệu truyền qua từng bước và xử lý lỗi hợp đồng trong audit.
+- [x] Áp và kiểm thử hợp đồng dữ liệu cho luồng demo, gồm lỗi JSON, kết quả thiếu bằng chứng Playwright và lỗi CLI/verdict của Triage được ghi audit.
+- [ ] Rà độ phủ validation ở các đường lỗi agent còn lại, gồm phân biệt lỗi quota/provider với lỗi deploy.
 - [x] Triển khai adapter gọi agent OpenClaw sau khi U2 và D6 đã được chốt.
-- [ ] Điều phối chuỗi: CI event → deploy → test → triage → rollback/heal/approval.
-- [ ] Thực hiện nhánh pass: báo cáo và xin duyệt promote production.
-- [ ] Kiểm thử thật `APP_BUG` với Fix Agent tắt: rollback staging và đính kèm bằng chứng.
-- [ ] Kiểm thử thật `STALE_TEST`: heal trong allowlist, chạy lại, push bản pass và mở/cập nhật PR test.
-- [ ] Giới hạn tối đa 3 vòng heal và giới hạn token/thời gian mỗi lần chạy.
+- [x] Điều phối chuỗi: CI event → deploy → test → triage → rollback/heal/approval.
+- [x] Nhánh pass gửi yêu cầu duyệt production và ghi kết quả SSM (audit `74`).
+- [x] Kiểm thử thật `APP_BUG` với Fix Agent tắt, rollback staging và gửi bằng chứng (audit `57`).
+- [x] Kiểm thử thật `STALE_TEST`, heal locator, chạy lại Playwright và mở PR test từ bản đã pass (audit `52`, PR `#11`).
+- [x] Giới hạn tối đa 3 vòng heal và có timeout khi chạy agent/Playwright.
+- [ ] Đo và kiểm soát input token theo kế hoạch Gemini ở cuối tài liệu.
 - [x] Ghi audit log cho run, state transition và event agent/tool trong PostgreSQL.
 
 ### P2 — Bảo mật, đánh giá và demo
@@ -165,11 +168,11 @@
 
 ## 5. Các điểm không được tự ý thay đổi
 
-- [ ] Không đổi yêu cầu bắt buộc: multi-agent, Playwright test generation, khả năng chạy local và demo.
-- [ ] Không mở rộng sang so sánh single-agent/multi-agent hoặc RAG khi chưa có yêu cầu mới.
-- [ ] Chỉ cho Fix Agent ghi code app khi repo bật tính năng và file thuộc allowlist. Mọi bản sửa đi qua PR có người duyệt.
-- [ ] Production chỉ được triển khai sau khi người duyệt xác nhận qua Telegram cho đúng repo, đích và image đã qua E2E. CFA thực thi lượt triển khai đã duyệt.
-- [ ] Không coi U1–U12 là đã đúng khi chưa kiểm tra trên phiên bản cài thật.
+- Giữ phạm vi multi-agent, Playwright test generation, khả năng chạy local và demo.
+- So sánh single-agent/multi-agent và RAG nằm ngoài phạm vi hiện tại.
+- Chỉ cho Fix Agent ghi code app khi repo bật tính năng và file thuộc allowlist. Mọi bản sửa đi qua PR có người duyệt.
+- Production chỉ được triển khai sau khi người duyệt xác nhận qua Telegram cho đúng repo, đích và image đã qua E2E. CFA thực thi lượt triển khai đã duyệt.
+- Xác minh các điểm U1–U12 trên phiên bản cài thật trước khi dùng.
 
 ## 6. Quy ước cập nhật kế hoạch
 
@@ -185,7 +188,8 @@
 - [x] Cho classifier và `EvalRunner` đọc cùng profile thay vì gọi riêng endpoint Ollama; compile Maven thành công với cấu hình mới.
 - [ ] Xác định cơ chế OpenClaw nhận profile/model và có cần restart Gateway hay không (U1/U10).
 - [x] Thử Gemini với log demo đã lọc và đầu ra JSON của Analyzer. Các mốc kết nối nằm ở mục Analyzer và mốc 2026-11-25.
-- [ ] Kiểm thử cách luồng chính xử lý khi Gemini hết quota hoặc tạm gián đoạn. Giữ cấu hình Gemini và ghi trạng thái vào audit.
+- [x] Đã quan sát luồng chính khi Gemini gián đoạn (`429`/`503`). Audit `76` và `77` dừng trước yêu cầu duyệt, SSM nhận 0 lệnh. Attempt 5 hồi phục và đi tới Telegram.
+- [ ] Phân biệt lỗi provider trong audit và kiểm tra cách chờ, chạy lại an toàn khi gặp `429`. Ưu tiên giảm input theo kế hoạch cuối tài liệu.
 - [ ] Hỏi thầy và ghi quyết định về việc dùng cloud tạm thời cũng như chế độ dùng khi demo/bảo vệ (D10).
 - [ ] Sau khi hai profile hoạt động, chạy eval Triage riêng cho `cloud` và `local`; không trộn số liệu.
 - [x] Phần classifier/EvalRunner không hardcode provider hoặc model; provider/model được lấy từ `cfa.llm.*` và biến môi trường. Phần OpenClaw vẫn cần xác minh cơ chế nạp profile riêng (U1/U10).
@@ -193,7 +197,7 @@
 - [x] Dùng `.env.local` cho key của CFA và profile xác thực Google của OpenClaw cho agent.
 - [ ] Giữ nguyên contract JSON giữa Orchestrator và agent để đổi model không làm đổi pipeline.
 - [ ] Kiểm thử lại tool calling, structured output, timeout và chất lượng phân loại sau mỗi lần đổi provider.
-- [ ] Có thể dùng provider ngoài làm fallback, nhưng chỉ bật sau khi đánh giá tác động bảo mật và dữ liệu rời máy.
+- Cấu hình phát triển dùng Gemini API theo D16, với danh sách provider fallback rỗng.
 
 ### Phương án chuyển đổi dự kiến
 
@@ -249,8 +253,8 @@ Khi chuyển đổi, các thành phần vẫn giữ nguyên: MCP server, Playwri
 - [x] Reload MCP và thử lại Test Agent cloud bằng session mới; model thực tế là `particle-ai/particle-1:free`.
 - [x] Xác nhận model cloud nhận request và discovery được `testgen-mcp`, nhưng `dispatch_action` bị kẹt khi gọi `run_tests`, dẫn tới timeout khoảng 298 giây.
 - [ ] Bước tiếp theo: debug `dispatch_action`/MCP bridge, kiểm tra tool call trực tiếp và chỉ retry Test Agent sau khi xác định nguyên nhân.
-- [ ] Sau khi Test Agent chạy ổn định: hoàn thiện luồng `open_pr`, bật thử Orchestrator trên webhook demo và cập nhật số liệu đánh giá.
-- [ ] Chỉ sau khi Test Agent pass ổn định mới chốt `open_pr`, Triage playbook và Orchestrator.
+- [x] `open_pr`, playbook Triage và Orchestrator đã chạy trên repo demo, có PR `#9`, `#11` và các audit tích hợp.
+- [ ] Cập nhật số liệu đánh giá theo checklist P2.
 - [x] Điều tra bước đầu `testgen-mcp__run_tests`: Playwright trực tiếp và hàm `run_tests` chạy pass 1 test trong khoảng 2–5 giây; lỗi không nằm ở test hoặc MCP server.
 - [x] Log OpenClaw ghi nhận gateway event loop bị stall khoảng 29 giây, `worker task timed out`; Test Agent cloud treo trong `dispatch_action`. Cần khôi phục/khởi động gateway khỏe mạnh hoặc chạy isolated dev gateway trước khi retry.
 - [x] Sau khi gateway khỏe lại, log xác nhận nguyên nhân cloud là OpenRouter HTTP `429` với `particle-ai/particle-1:free`; không phải lỗi `testgen-mcp`/Playwright. Tạm dừng retry cloud và cần đổi model còn quota hoặc chuyển Test Agent sang profile local.
@@ -285,7 +289,7 @@ Khi chuyển đổi, các thành phần vẫn giữ nguyên: MCP server, Playwri
 ### Cần quota hoặc môi trường thật để kiểm thử
 
 - [x] Test Agent cloud chạy được bằng Gemini Free Tier và xác minh `open_pr` tạo [PR demo #9](https://github.com/nblfrommars/ci-sandbox/pull/9).
-- [ ] Chạy Test Agent đầy đủ PLAN → EXPLORE → GENERATE → VALIDATE → HEAL → OPEN_PR.
+- [x] Xác minh các bước sinh test và heal ở hai luồng tương ứng: Test Agent sinh/chạy spec mới (PR `#9`) và CFA xác minh bản heal trước khi mở PR test (audit `52`, PR `#11`).
 - [x] Chạy Deploy, Test và Triage thật qua webhook demo ở attempt 7. Triage trả `needs_human` và PostgreSQL lưu đúng trạng thái cuối.
 - [ ] Đo pass lần đầu, heal, token, thời gian và verdict với model cloud/local.
 
@@ -295,7 +299,8 @@ Khi chuyển đổi, các thành phần vẫn giữ nguyên: MCP server, Playwri
 - [x] MCP Inspector 2.17.0 mở staging qua Playwright MCP và ghi snapshot trợ năng có nút `Count is 0`. OpenClaw probe thấy đúng 4 tool đã chọn.
 - [x] Gọi Test Agent trực tiếp qua OpenClaw. Trace xác nhận `browser_navigate` và `browser_snapshot`, agent trả đúng tên nút `Count is 0` từ staging.
 - [ ] Prompt-injection test, container non-root, GHCR read-only.
-- [ ] Bổ sung dữ liệu đánh giá, tài liệu, video demo và báo cáo.
+- [x] Có hướng dẫn chạy 11 kịch bản trong [DEMO.md](DEMO.md).
+- [ ] Bổ sung dữ liệu đánh giá, quay video demo và hoàn thiện báo cáo.
 - [ ] Sau khi agent thật ổn định, xóa mock không còn cần thiết và chạy lại test thật.
 - [ ] Sau khi quota reset và Test/Deploy/Triage Agent thật chạy ổn định: rà soát, xóa hoặc chuyển các mock pipeline không còn cần thiết, rồi chạy lại bộ test thật và cập nhật số liệu.
 
@@ -326,10 +331,11 @@ Khi chuyển đổi, các thành phần vẫn giữ nguyên: MCP server, Playwri
 
 - [x] Xác minh `open_pr` thật với Gemini trên repo demo; PR #9 đã merge sau khi CI pass.
 - [x] Xác minh GitHub App giao `workflow_run` về CFA và worker lưu cả hai bản ghi sau merge.
-- [ ] Ghép pipeline webhook đầy đủ: deploy → test → triage → rollback/heal → approval.
-- [ ] Viết/kiểm thử playbook Deploy và Test đầy đủ; nối `@playwright/mcp` cho bước khám phá UI.
+- [x] Ghép pipeline webhook đầy đủ và nghiệm thu các nhánh deploy → test → triage → rollback/heal/approval (audit `52`, `57`, `74`).
+- [x] Có playbook Deploy và Test. Đã nối `@playwright/mcp` và xác nhận browser snapshot qua trace của Test Agent.
 - [x] Thêm Telegram approval skeleton, có approve/reject/timeout và tắt mặc định; chưa nối vào Orchestrator/live Telegram.
-- [ ] Giai đoạn sau: đăng ký bot/chat Telegram theo repo, phân quyền reviewer, polling/webhook và chạy approval thật.
+- [x] Cấu hình bot/chat, phân quyền reviewer và polling cho repo demo. Đã xác minh phê duyệt, từ chối, hết hạn và duyệt lặp với bot thật.
+- [ ] Mở rộng cấu hình nhận Telegram riêng cho nhiều repo nếu triển khai giai đoạn multi-repo.
 
 ### Mốc kiểm thử thật — 2026-11-25
 
@@ -356,9 +362,9 @@ Khi chuyển đổi, các thành phần vẫn giữ nguyên: MCP server, Playwri
 - [x] Test Agent gọi MCP và Playwright trả `passed` với exit code 0, nhưng agent trả Markdown thay cho JSON nên audit ghi `TEST_FAILED`. Triage được gọi, provider OpenRouter trả HTTP 400 và audit còn ở `TRIAGING`.
 - [x] Áp hợp đồng JSON cho Test Agent, kiểm thử đường pass thật tới `PROMOTE_PENDING` và kiểm thử tự động audit `NEEDS_HUMAN` khi Triage lỗi. Xem attempt 6 bên dưới.
 - [x] Chuyển Triage Agent từ OpenRouter sang Gemini 3.5 Flash-Lite. Gọi riêng qua OpenClaw, trace xác nhận provider Google và `readonly-mcp__get_build_status` trả đúng kết luận `failure` của CI demo. OpenRouter từng trả HTTP 400 ở attempt 5.
-- [ ] Demo tạm: dùng build-image attempt 5 và audit để minh họa webhook → deploy staging tự động → Test Agent được gọi. Chạy lại một smoke test Playwright qua Test Agent trên staging đang hoạt động, rồi mở PR #9 đã merge để minh họa đầu ra đã kiểm chứng. Nêu rõ lỗi định dạng JSON khiến luồng tự động chưa tới bước duyệt.
+- Kịch bản demo tạm ở attempt 5 đã được thay bằng các lượt nghiệm thu đầy đủ trong [DEMO.md](DEMO.md).
 - [ ] Giữ Gemini cho bước Deploy Agent. Nếu còn lỗi tạm thời (`503`, hoặc `429` ngắn hạn), xem xét backoff có giới hạn. Kiểm tra tool đã deploy chưa trước mỗi lần thử lại để tránh gọi lặp.
-- [ ] Sau khi provider và MCP ổn định, dùng một build-image attempt mới. Gửi lại delivery cũ dùng cùng `task_id` đã tồn tại. Xác minh audit có `DEPLOY_SUCCEEDED` và Orchestrator thực sự gọi Test Agent.
+- [x] Kiểm tra lại trên build-image attempt mới. Audit ghi `DEPLOY_SUCCEEDED`, `TEST_PASSED` và `PROMOTE_PENDING` từ webhook thật. Cơ chế không tạo lại cùng `task_id` được kiểm tra trong phần lọc webhook bên dưới.
 - [x] Kiểm thử đường pass tới `PROMOTE_PENDING` ở attempt 6 và đường Triage tới `NEEDS_HUMAN` ở attempt 7 và 8 qua webhook thật. Xem nhật ký 2026-11-30 bên dưới.
 
 ### Mốc kiểm thử thật — 2026-11-30
@@ -367,7 +373,7 @@ Khi chuyển đổi, các thành phần vẫn giữ nguyên: MCP server, Playwri
 - [x] Deploy Agent báo image `sha-7bfeca36d7a89a3e757c23c609768398fd54111c` healthy. Audit lưu phản hồi JSON của Test Agent với đúng `task_id`, `status=ok`, `passed=true` và `failures=[]` cho `e2e/tests/ai-generated`.
 - [x] [Build-image attempt 7](https://github.com/nblfrommars/ci-sandbox/actions/runs/45483547344/attempts/7) thành công, webhook `completed` trả HTTP 202. Playwright fail có chủ đích trên staging. PostgreSQL ghi `TEST_FAILED` kèm bằng chứng và `TRIAGE_NEEDS_HUMAN` sau khi Triage Agent trả `needs_human`. Lượt này dùng Triage Agent thật.
 - [x] [Build-image attempt 8](https://github.com/nblfrommars/ci-sandbox/actions/runs/45483547344/attempts/8) thành công, webhook `completed` trả HTTP 202. Test Agent chạy Playwright trên staging và trả lỗi assertion của test tạm. Task gửi cho Triage có đúng tên test, đường dẫn và đoạn lỗi. Lớp giả lập lỗi CLI dừng riêng task này với exit code 73. PostgreSQL xác nhận `TEST_FAILED → TRIAGING → TRIAGE_NEEDS_HUMAN → NEEDS_HUMAN` với status `cli_exit_73`.
-- [ ] Bước duyệt Telegram và promote chưa được chạy.
+- [x] Lượt sau đã xác minh Telegram và promote production trên EC2 (audit `74`).
 
 ### Đề xuất mở rộng ngoài scope 2026-11-30
 
@@ -395,7 +401,8 @@ Thiết kế nằm ở [AGENTS.md](AGENTS.md), mục 5 và 8. Các mục sau c�
 - [x] Nối cổng duyệt Telegram với `PROMOTE_PENDING`. CFA chỉ tạo yêu cầu cho repo demo khi Playwright pass và báo cáo deploy xác nhận đúng image SHA. Duyệt chuyển `PROMOTE_APPROVED`. Từ chối hoặc hết hạn chuyển `NEEDS_HUMAN`. Kiểm thử 35/35 pass, gồm PostgreSQL thật qua Testcontainers và Telegram giả lập cho quyền duyệt, phản hồi trùng và audit đúng image.
 - [x] [Build-image attempt 9](https://github.com/nblfrommars/ci-sandbox/actions/runs/45483547344/attempts/9) chạy qua webhook thật tới `PROMOTE_PENDING`. Bot Telegram thật đã gửi yêu cầu gắn với image `sha-7bfeca36d7a89a3e757c23c609768398fd54111c` và CFA ghi nhận thời điểm gửi trong PostgreSQL.
 - [x] Xác minh nút **Duyệt** qua bot Telegram thật trên attempt 9. Lúc 20:51 giờ Việt Nam, PostgreSQL ghi đúng một sự kiện `PROMOTION_APPROVED` và trạng thái `PROMOTE_APPROVED`, với reviewer đúng cấu hình, quyết định trong thời hạn và image SHA khớp yêu cầu.
-- [ ] Kiểm thử thêm **Từ chối** và hết hạn qua bot Telegram thật nếu cần cho demo. Hai nhánh đã pass trong kiểm thử PostgreSQL với bot giả lập.
+- [x] Kiểm thử **Từ chối** qua bot Telegram thật. Audit `78` ghi `PROMOTION_REJECTED`, chuyển `NEEDS_HUMAN` và AWS SSM xác nhận 0 lệnh cho lượt này.
+- [x] Kiểm thử hết hạn qua bot Telegram thật. Audit `79` ghi `PROMOTION_EXPIRED`, chuyển `NEEDS_HUMAN` và AWS SSM xác nhận 0 lệnh cho lượt này.
 - [x] Triển khai production lên EC2 sau `PROMOTE_APPROVED` cho đúng đích và image. Audit `74` xác nhận luồng thành công. Các ca nghiệm thu còn lại nằm ở mục **Production trên AWS EC2**.
 
 #### Cấu hình bot demo trên máy local
@@ -473,7 +480,7 @@ Thiết kế nằm ở [AGENTS.md](AGENTS.md), mục 5 và 8. Các mục sau c�
 - [x] Xác minh [draft PR #13](https://github.com/nblfrommars/ci-sandbox/pull/13) trên nhánh demo `cfa-fix-smoke-1201`. GitHub App gửi hai webhook CI thành công, CFA deploy SHA lỗi `aa70fa8`. Fixture Playwright kiểm tra Reset trên staging và xác nhận bộ đếm về 2 thay vì 0. Audit `60` ghi `TRIAGE_APP_BUG → ROLLBACK_SUCCEEDED → FIX_PR_OPENED`, trạng thái `FIX_PR_PENDING`. PR có nhánh `ai/fix-60`, SHA ứng viên `4230a03` và diff chỉ sửa `app/src/App.tsx`. Phát lại webhook build gốc có chữ ký trả HTTP 202 và giữ đúng một PR.
 - [x] Kiểm tra thủ công ứng viên của PR #13 sau [Build image](https://github.com/nblfrommars/ci-sandbox/actions/runs/46684088943) và [Playwright CI](https://github.com/nblfrommars/ci-sandbox/actions/runs/46684109225) cùng pass. Cả hai webhook hoàn tất đã lưu đúng repo, PR, nhánh và SHA. Webhook build đầu nhận HTTP 502 lúc CFA khởi động lại, GitHub App gửi lại thành công. Image `4230a03` đạt `healthy`, Playwright chạy lại Reset và xác nhận bộ đếm về 0. Đã khôi phục staging về `7bfeca3` và CFA theo dõi `main`. PR giữ trạng thái draft, audit giữ `FIX_PR_PENDING` để kiểm thử nối webhook tự động ở bước sau.
 - [x] Chạy thử `APP_BUG` qua Fix Agent trên repo bật tính năng: draft PR #13 đã được tạo, CI Build image và Playwright cùng pass, CFA tự deploy SHA ứng viên, chạy lại `tests/counter.spec.ts` thành công, audit `60` sang `FIX_REVIEW_PENDING`, Telegram gửi xác nhận và staging được khôi phục về `7bfeca3`.
-- [ ] Kiểm thử nhánh deploy fail đủ điều kiện: chỉ mở vòng sửa khi có bằng chứng lỗi quy về file trong allowlist. Xác minh GHCR auth, Docker daemon, provider hết quota và trường hợp thiếu bằng chứng đều chuyển `NEEDS_HUMAN`, không tiêu thụ vòng sửa.
+- [x] Đã kiểm thử nhánh deploy fail có bằng chứng thuộc allowlist bằng fixture và webhook thật (audit `73`, PR `#16`). Kiểm thử eligibility bao phủ GHCR auth, Docker daemon, rate limit và thiếu bằng chứng. Audit thật `59`, `62`, `72` ghi các ca lỗi ngoài phạm vi hoặc thiếu bằng chứng.
 - [x] Nối webhook CI đã lưu với ứng viên `ai/fix-*` theo repo, run gốc, PR, nhánh và SHA. V10 lưu lượt xác minh theo audit và SHA, dùng kết quả Playwright PR cùng Build image từ push đúng nhánh. Kiểm thử PostgreSQL bao phủ webhook trùng, SHA cũ, sai PR và worker mới tiếp tục từ dữ liệu đã lưu.
 - [x] Tự deploy SHA ứng viên đã xanh, chạy lại spec Playwright, rồi khôi phục image staging trước kiểm thử. Lượt thành công đưa audit sang `FIX_REVIEW_PENDING`. Lỗi đủ điều kiện dùng cùng draft PR và cập nhật nhánh theo fast-forward. Khi hết 3 vòng hoặc lỗi ngoài phạm vi, CFA giữ kết quả theo từng SHA, chuyển `NEEDS_HUMAN` và báo Telegram. Maven pass 96/96. Ca 3 vòng và chống ghi nhánh trùng dùng fixtures.
 - [x] Chạy tự động với [draft PR #13](https://github.com/nblfrommars/ci-sandbox/pull/13). CFA lấy lại hai kết quả CI có sẵn cho SHA `4230a03`, chạy fixture Reset và đưa audit `60` sang `FIX_REVIEW_PENDING`. Giữ audit lần runner từ chối spec thường, sau đó sửa CLI và xếp lại cùng ứng viên ở vòng 1. Telegram xác nhận tin `17`, staging khôi phục về `7bfeca3`.
@@ -509,24 +516,36 @@ Thiết kế nằm ở [AGENTS.md](AGENTS.md), mục 5 và 8. Các mục sau c�
 **[ĐÃ CHỐT]** Đích production cho demo `ci-sandbox` là một EC2 Linux x86_64 chạy Docker Compose. EC2 chỉ chạy app từ image GHCR. CFA, OpenClaw, PostgreSQL, RabbitMQ và staging tiếp tục chạy trên máy local. CFA gọi AWS Systems Manager Run Command sau khi người duyệt xác nhận qua Telegram.
 
 - [x] **Chuẩn bị EC2.** Máy thực tế là `t3.small` ở Sydney (`ap-southeast-2`), chạy Ubuntu 24.04 `x86_64`. Đã kết nối qua Session Manager bằng profile `ci-sandbox-ec2-ssm`. Docker Compose `v5.8.1` và pull image GHCR cho commit `76e5bf8` thành công. SSM Agent `3.3.4793.0` đáp ứng yêu cầu truyền tham số qua biến môi trường. Chưa chạy container production.
-- [ ] **Chuẩn bị deploy và rollback.** Viết Compose production và lệnh triển khai cố định trên EC2. Lệnh nhận image đã xác minh, kéo đúng image từ GHCR, kiểm tra `/api/health` và lưu image production khỏe gần nhất để rollback. Nếu lần deploy đầu lỗi khi chưa có baseline, báo cần xử lý thủ công. Nếu rollback lỗi, ghi riêng lỗi rollback và báo Telegram.
+- [x] **Chuẩn bị deploy và rollback.** Compose production và script cố định đã cài trên EC2. Script xác minh image GHCR, kiểm tra `/api/health`, lưu image khỏe và xử lý các tình huống rollback. Deploy thật thành công ở audit `74`, rollback đã kiểm chứng trên đích thử ở audit `75` và `80`.
   - Repo `ci-sandbox` giữ `deploy/production/compose.yml` và bind ứng dụng vào `127.0.0.1:5174`. CFA giữ `deploy/production/promote.sh` và `deploy/production/ssm-deploy.yml`. Document chỉ nhận commit SHA và digest đã xác minh từ staging, rồi gọi script cố định. Cài bản file đã review vào `/opt/ci-sandbox-production/` và đăng ký document `CfaDeployCiSandboxProduction` tại `ap-southeast-2` trước khi nối CFA.
-  - Đã chép `compose.yml` và `promote.sh` vào `/opt/ci-sandbox-production/` qua Session Manager. `bash -n` trên EC2 báo thành công. Chủ dự án xác nhận document `CfaDeployCiSandboxProduction` đã `Active` ở Sydney. Deploy và rollback chưa được chạy.
-- [ ] **Nối CFA vào SSM.** Cấu hình đích theo repo bằng region, instance ID và SSM document. Giới hạn quyền gọi đúng document trên đúng instance. Giữ quyền production ở Orchestrator. Ghi quyết định phân quyền vào `AGENTS.md` khi triển khai.
+  - Đã chép `compose.yml` và `promote.sh` vào `/opt/ci-sandbox-production/` qua Session Manager. `bash -n` trên EC2 báo thành công. Document `CfaDeployCiSandboxProduction` `Active` ở Sydney.
+- [x] **Nối CFA vào SSM cho repo demo.** Worker dùng region, instance ID và SSM document đã cấu hình. Quyền gọi giới hạn theo document và instance. Quyết định phân quyền đã ghi tại mục 4.2 của [AGENTS.md](AGENTS.md).
   - Đã chuẩn bị mẫu IAM `deploy/production/iam-caller-policy.json` cho bên gọi CFA. `SendCommand` chỉ trỏ document và instance đã định, `GetCommandInvocation` chỉ đọc kết quả trong region Sydney. Cần cấu hình danh tính AWS riêng cho CFA với thông tin xác thực tạm thời trên máy local.
-  - Đã xác minh profile đăng nhập `cfa-source` trên Windows bằng STS. Profile đọc được SSM document tại Sydney, trạng thái `Active`, version mặc định `1`. Đã đối chiếu role `cfa-production-deployer` chỉ có inline policy `CiSandboxProductionSsm` đúng mẫu đã chuẩn bị. Profile `cfa-production` dùng `cfa-source` và đã assume đúng role qua STS. Chưa gọi `SendCommand`.
-- [ ] **Nối cổng duyệt production.** Yêu cầu Telegram ghi rõ repo, đích và image đã qua E2E. CFA chỉ lấy yêu cầu duyệt còn hợp lệ cho đúng đích và xử lý mỗi lượt một lần. Dùng một yêu cầu duyệt mới cho lần triển khai EC2 đầu tiên. Audit `71` thuộc lượt kiểm chứng cổng duyệt trước khi cấu hình EC2.
+  - Đã xác minh profile `cfa-source` trên Windows bằng STS và đối chiếu role `cfa-production-deployer` với policy `CiSandboxProductionSsm`. Lượt audit `74` xác minh profile `cfa-production` gửi `SendCommand` thành công qua đúng document.
+- [x] **Nối cổng duyệt production.** Telegram ghi rõ repo, đích và image đã qua E2E. CFA xử lý một lần cho đúng yêu cầu đã duyệt. Audit `74` dùng yêu cầu mới cho lần deploy EC2 đầu tiên. Các ca từ chối, hết hạn và duyệt lặp nằm ở audit `78–80`.
   - Đã thêm V11 và worker SSM trong CFA. Docker staging cung cấp container ID, image ID và digest trước và sau Playwright. CFA lưu bằng chứng vào cột riêng, chụp đích vào yêu cầu Telegram và kiểm tra lại khi nhận duyệt. Worker ghim version document `1`, lưu command ID trước khi theo dõi kết quả và báo Telegram khi deploy thành công hoặc cần người xử lý. Khi không xác nhận được lệnh đã gửi hay đã chạy xong, audit giữ trạng thái cần đối chiếu và chặn lượt mới để tránh deploy trùng.
   - `CFA_PRODUCTION_ENABLED` mặc định `false`. Khi nghiệm thu, đặt `CFA_PRODUCTION_INSTANCE_ID` và xác nhận process CFA đọc được profile `cfa-production`. Có thể đặt `CFA_PRODUCTION_AWS_EXECUTABLE` bằng đường dẫn AWS CLI nếu Windows chưa cập nhật PATH. Cần xác minh wiring và migration trước khi bật cờ.
-  - `mvn test-compile` thành công với JDK 21. Chưa áp migration V11 lên CFA đang chạy và chưa gửi lệnh SSM.
+  - `mvn test-compile` thành công với JDK 21. Migration V11 và lệnh SSM đã được kiểm chứng trên CFA local ở các mục nghiệm thu bên dưới.
 - [x] **Kiểm tra V11 và cổng duyệt trong môi trường cô lập.** Flyway áp V11 trên PostgreSQL Testcontainers. 9 test Telegram và production pass với AWS CLI giả lập. Đã kiểm tra đích và digest trong yêu cầu duyệt, lượt cũ/từ chối/hết hạn không gửi lệnh, một lượt hợp lệ gửi đúng một lần, tiếp tục đọc kết quả bằng command ID, xử lý rollback được báo và dừng khi chưa xác nhận được lệnh. Digest đọc từ Docker staging khớp digest EC2 đã kéo cho commit `76e5bf8`.
   - Chạy lại toàn bộ `mvn test`, pass 100/100.
 - [x] **Áp V11 lên CFA local.** Khởi động lại CFA với `CFA_PRODUCTION_ENABLED=false`. PostgreSQL ghi Flyway `11` thành công. CFA, PostgreSQL và RabbitMQ đều `UP`, staging `/api/health` trả `healthy`, bảng duyệt chưa có command ID SSM.
 - [x] **Bật worker production cho lượt demo.** Đã xác minh profile `cfa-production`, SSM document version `1` ở Sydney và V11 trên CFA local. Khởi động CFA với cờ `CFA_PRODUCTION_ENABLED=true` cho tiến trình hiện tại, đích EC2 `i-02692bc293d192cc8`. CFA `UP` và log xác nhận `ProductionWorker` hoạt động. Đã yêu cầu rerun build `46725638265` của `main` (`76e5bf8`) để tạo yêu cầu duyệt mới.
-- [ ] **Nghiệm thu trên EC2.** Xác minh duyệt xong mới gọi SSM, image thực chạy khớp image đã duyệt, health check pass và audit ghi đủ SHA, instance, command ID và kết quả. Kiểm tra thêm ca từ chối, hết hạn, duyệt lặp và một ca lỗi health có kiểm soát để xác nhận rollback về image khỏe trước đó.
+- [x] **Nghiệm thu trên EC2.** Xác minh duyệt xong mới gọi SSM, image thực chạy khớp image đã duyệt, health check pass và audit ghi đủ SHA, instance, command ID và kết quả. Đã kiểm tra thêm ca từ chối, hết hạn, duyệt lặp và một ca lỗi health có kiểm soát để xác nhận rollback về image khỏe trước đó.
   - [x] Lần deploy thật đầu tiên thành công. Build `46725638265` attempt 2 chạy staging/E2E cho SHA `76e5bf8`. Audit `74` gửi yêu cầu Telegram mới ràng buộc EC2, document version `1` và digest `sha256:f19123fdd6e57868d85954859be3e1a5bcb7847215643601b6e36411dd6b7121`. PostgreSQL ghi `PROMOTION_APPROVED` trước `PRODUCTION_COMMAND_SUBMITTED` và lưu command ID. SSM trả `Success`, exit `0` và đúng SHA/digest đã duyệt. Audit `PRODUCTION_DEPLOYED` với status `healthy` và Telegram đã báo kết quả. Staging vẫn `healthy`.
   - [x] Kiểm chứng script rollback trên EC2 bằng Compose project `ci-sandbox-rollback-smoke-1202`, cổng loopback `5175` và file `last-healthy-image` riêng. Ca thử buộc health check thất bại chỉ với ứng viên `d8b5272` (`sha256:25b337a…`). Script trả exit `7` và `deploy_failed_rolled_back`, khôi phục đúng digest baseline `sha256:f19123f…`, endpoint thử trả `healthy`. SSM command `c0abd10e-9f2f-4140-a232-5a56ab10017d` ghi nhận đã dọn container thử, snapshot và health production giữ nguyên. Lượt đầu dừng trước khi tạo project vì shell mặc định không hỗ trợ `pipefail`, nên lượt xác minh chỉ định Bash.
   - [x] Xác minh thông báo Telegram và audit rollback qua toàn bộ luồng CFA trên đích thử có lượt duyệt riêng.
     - Đã tạo project `ci-sandbox-rollback-cfa` tại `127.0.0.1:5175` trên EC2 và kiểm tra baseline `sha256:f19123f…` healthy. Document thử `CfaVerifyCiSandboxRollback` version `1` đã Active. Profile `cfa-rollback-smoke` assume role riêng với quyền cho document thử. CFA đã chạy với đích thử và 6 test tích hợp pass, gồm ca worker thử không lấy yêu cầu duyệt production. Đã rerun build `46896813741` cho SHA `cb8d5c6` để tạo yêu cầu duyệt rollback mới.
     - Build `46896813741` attempt 2 và Playwright staging đã pass. Audit `75` gửi Telegram cho đích thử `CfaVerifyCiSandboxRollback`, SHA `cb8d5c6`, digest `sha256:2799024…`. Sau khi reviewer duyệt, CFA gửi SSM và ghi `PRODUCTION_FAILED` với `deploy_failed_rolled_back`, sau đó chuyển `NEEDS_HUMAN` và gửi Telegram lúc 21:13 ngày 2026-12-02 (giờ Việt Nam).
     - Kiểm tra trực tiếp trên EC2 xác nhận project thử đã trở về digest `sha256:f19123f…` và `/api/health` trả `healthy`. Đã dọn container và network của project thử. ID container, digest và health của production giữ nguyên. CFA đã `UP` với document production và staging `healthy`.
+  - [x] Xác minh nút **Từ chối** qua bot Telegram thật. Build `46896813741` attempt 5 qua deploy staging và Playwright. Telegram gửi yêu cầu cho audit `78` với document thử `CfaVerifyCiSandboxRollback`. Sau khi reviewer bấm **Từ chối**, PostgreSQL ghi `REJECTED`, một sự kiện `PROMOTION_REJECTED`, trạng thái `NEEDS_HUMAN`, 0 sự kiện `PRODUCTION_COMMAND_SUBMITTED` và không có command ID. AWS SSM xác nhận 0 lệnh mang mã audit `78`.
+    - Hai lần thử trước (attempts 3 và 4, audit `76` và `77`) dừng ở `DEPLOY_NEEDS_HUMAN` trước khi tạo yêu cầu duyệt. Staging vẫn báo `healthy`, còn log OpenClaw ghi nhận Gemini trả `503` và `429` trong lúc thử.
+    - PostgreSQL ghi 0 yêu cầu duyệt và 0 sự kiện `PRODUCTION_COMMAND_SUBMITTED` cho hai audit. Lịch sử AWS SSM của document thử xác nhận 0 lệnh mang mã audit `76` hoặc `77`.
+    - Kiểm tra lại trước attempt 5: API Gemini trả HTTP `200`. Phiên `health-probe-8f2147190a` chạy Deploy Agent qua OpenClaw với Gemini 3.5 Flash-Lite, trace ghi công cụ `deploy-mcp__health_check`, JSON trả `health=healthy`. Log của lượt kiểm tra không ghi `429` hoặc `503`.
+  - [x] Xác minh yêu cầu duyệt Telegram tự hết hạn trên đích thử. Build `46896813741` attempt 6 qua deploy staging và Playwright. Bot gửi yêu cầu cho audit `79` lúc 21:56:40 ngày 2026-12-02 (giờ Việt Nam). Với cấu hình 1 phút tính từ lúc tạo yêu cầu, thời hạn còn 56 giây kể từ lúc bot gửi. PostgreSQL ghi `EXPIRED`, một sự kiện `PROMOTION_EXPIRED`, trạng thái `NEEDS_HUMAN` và 0 sự kiện `PRODUCTION_COMMAND_SUBMITTED`. AWS SSM xác nhận 0 lệnh mang mã audit `79`.
+  - [x] Xác minh **Duyệt** lặp qua Telegram thật trên đích thử. Build `46896813741` attempt 7 qua staging và Playwright. Sau khi bot gửi yêu cầu audit `80`, log CFA ghi 4 lượt gọi truy vấn xử lý quyết định Telegram trong khoảng 22:04:38–22:04:59 (giờ Việt Nam). PostgreSQL ghi đúng một `PROMOTION_APPROVED` và một `PRODUCTION_COMMAND_SUBMITTED`. AWS SSM xác nhận đúng một lệnh cho audit `80`, ID `10dd00ad-9fe7-4718-a420-a39260510044` khớp PostgreSQL.
+    - Ảnh chụp lần bấm lặp xác nhận Telegram hiển thị “Yêu cầu đã hết hạn, đã xử lý hoặc không tồn tại.” Audit ghi yêu cầu đã được duyệt ở lần bấm đầu.
+    - Document thử trả `deploy_failed_rolled_back` và exit `7` theo kịch bản lỗi health có kiểm soát. Đã dọn Compose project thử, kiểm tra production vẫn `healthy` với cùng container và khôi phục CFA về document production, health `UP`.
+
+- [ ] **Mở rộng `ci-sandbox` bằng một luồng frontend gọi API.** Thêm một màn hình nhỏ, chẳng hạn danh sách công việc mẫu, để React gọi API tương đối `/api/...` từ backend Node hiện có. Hiển thị trạng thái đang tải, kết quả và lỗi có nút thử lại. Cấu hình môi trường GitHub Actions để Playwright kiểm tra được cả frontend và backend, vì hiện CI chỉ khởi động Vite. Giữ hợp đồng `/api/health`, cổng staging và image GHCR theo SHA. Thêm Playwright cho luồng thành công và một ca lỗi API có kiểm soát, rồi xác minh webhook thật đi qua deploy staging và E2E của CFA. Dùng lượt chạy này làm mốc đo input token nếu thu được số liệu usage.
+
+- [ ] **Giảm input token gửi Gemini.** Thực hiện sau khi nghiệm thu luồng gọi API mới của `ci-sandbox`. Rút gọn `diff_summary` của Test Agent, giữ `head_sha`, danh sách file đổi và các đoạn diff liên quan. Giới hạn log gửi Triage và Analyzer vào các dòng quanh lỗi, giữ mã lỗi và bằng chứng dùng để phân loại. So sánh lượng input token trước và sau trên cùng ca thử khi có số liệu usage, đồng thời kiểm tra Playwright và kết quả phân loại.
