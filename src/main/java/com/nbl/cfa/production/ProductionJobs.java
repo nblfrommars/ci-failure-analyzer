@@ -27,7 +27,7 @@ class ProductionJobs {
     }
 
     @Transactional
-    public Optional<Job> claim(String repo) {
+    public Optional<Job> claim(String repo, String document) {
         var claimed = jdbc.sql("""
                 WITH locked AS MATERIALIZED (SELECT pg_try_advisory_xact_lock(483180112) AS ok),
                 candidate AS (
@@ -37,6 +37,7 @@ class ProductionJobs {
                     WHERE locked.ok AND r.repo_full_name = :repo AND r.state = 'PROMOTE_APPROVED'
                       AND a.decision = 'APPROVED' AND a.notified_at IS NOT NULL
                       AND a.production_binding IS NOT NULL AND a.production_status IS NULL
+                      AND a.production_binding->>'document' = :document
                       AND r.production_binding = a.production_binding
                       AND NOT EXISTS (
                           SELECT 1 FROM telegram_approval active
@@ -54,7 +55,7 @@ class ProductionJobs {
                 FROM candidate c WHERE a.id = c.id
                 RETURNING a.id, a.run_id, a.image, a.production_binding, a.production_status,
                           a.production_command_id, a.production_updated_at, a.expires_at
-                """).param("repo", repo).query(this::read).optional();
+                """).param("repo", repo).param("document", document).query(this::read).optional();
         claimed.ifPresent(job -> audit.recordTransition(job.runId, OrchestratorState.PROMOTE_APPROVED,
                 OrchestratorEvent.START_PRODUCTION, OrchestratorState.PRODUCTION_DEPLOYING,
                 null, "claimed", payload(job, null)));

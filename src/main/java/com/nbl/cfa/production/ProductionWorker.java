@@ -39,7 +39,7 @@ class ProductionWorker {
         if (current.isPresent()) {
             monitor(current.get());
         } else {
-            jobs.claim(target.repo()).ifPresent(this::submit);
+            jobs.claim(target.repo(), target.document()).ifPresent(this::submit);
         }
     }
 

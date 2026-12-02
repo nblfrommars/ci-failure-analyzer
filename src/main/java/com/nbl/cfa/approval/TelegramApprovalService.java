@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
+import com.nbl.cfa.production.ProductionTarget;
 import com.nbl.cfa.orchestrator.OrchestratorContext;
 import com.nbl.cfa.orchestrator.OrchestratorCoordinator;
 import com.nbl.cfa.orchestrator.OrchestratorEvent;
@@ -54,7 +55,7 @@ public class TelegramApprovalService {
         store.reserveNotification(repo, chatId, reviewerId).ifPresent(request -> {
             var target = productionBinding(request);
             String prompt = target == null ? "Ghi nhận duyệt kết quả staging?"
-                    : "Duyệt triển khai production lên EC2?"
+                    : approvalQuestion(target)
                     + "\nĐích: " + target.path("region").asText() + " / " + target.path("instance_id").asText()
                     + "\nSSM: " + target.path("document").asText() + " v" + target.path("document_version").asText()
                     + "\nDigest: " + target.path("digest").asText();
@@ -118,6 +119,12 @@ public class TelegramApprovalService {
 
     private JsonNode productionBinding(TelegramApprovalStore.Request request) {
         return request.productionBinding() == null ? null : jsonMapper.readTree(request.productionBinding());
+    }
+
+    private String approvalQuestion(JsonNode target) {
+        return ProductionTarget.ROLLBACK_DOCUMENT.equals(target.path("document").asText())
+                ? "Duyệt ca kiểm chứng rollback trên đích thử EC2?"
+                : "Duyệt triển khai production lên EC2?";
     }
 
     private enum Decision {
