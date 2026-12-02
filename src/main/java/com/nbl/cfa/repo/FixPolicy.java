@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 public record FixPolicy(boolean enabled, List<String> allowedFiles) {
     private static final Pattern SOURCE_PATH = Pattern.compile(
             "[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*"
-            + "\\.(?:java|kt|ts|tsx|js|jsx|vue|css|scss|html|py|go|rs|json|ya?ml|toml|properties)",
+            + "\\.(?:java|kt|ts|tsx|js|mjs|jsx|vue|css|scss|html|py|go|rs|json|ya?ml|toml|properties)",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern PROTECTED_PATH = Pattern.compile(
             "(?:^|[/._-])(?:prod|production|secret[s]?|credential[s]?|password[s]?|private[-_]?key|"
