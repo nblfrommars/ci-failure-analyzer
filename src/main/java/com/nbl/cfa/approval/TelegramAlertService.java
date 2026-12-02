@@ -41,6 +41,9 @@ class TelegramAlertService {
                        e.payload->>'expected_image' AS expected_image,
                        e.payload->>'pr_url' AS pr_url, e.payload->>'tested_image' AS tested_image,
                        e.payload->>'evidence' AS fix_evidence,
+                       e.payload->>'command_id' AS command_id,
+                       e.payload #>> '{production_binding,instance_id}' AS production_instance,
+                       e.payload #>> '{production_binding,digest}' AS production_digest,
                        failure.payload->'output'->>'test_path' AS test_path,
                        failure.payload->'output'->'failures'->0->>'title' AS test_title,
                        failure.payload->'output'->'failures'->0->>'error' AS test_error,
@@ -56,8 +59,12 @@ class TelegramAlertService {
             String event = rs.getString("event");
             boolean rollback = event.startsWith("ROLLBACK_");
             boolean restored = "ROLLBACK_SUCCEEDED".equals(event);
-            String title = "FIX_VALIDATED".equals(event) ? "Bản sửa sẵn sàng duyệt"
-                    : rollback ? "APP_BUG" : "Cần người xử lý";
+            String title = switch (event) {
+                case "FIX_VALIDATED" -> "Bản sửa sẵn sàng duyệt";
+                case "PRODUCTION_DEPLOYED" -> "Production đã triển khai";
+                case "PRODUCTION_FAILED" -> "Production cần người xử lý";
+                default -> rollback ? "APP_BUG" : "Cần người xử lý";
+            };
             var text = new StringBuilder(title);
             text.append(" · ").append(repo).append("\nAudit #").append(rs.getLong("audit_id"))
                     .append(" · ").append(event).append(" (").append(rs.getString("status")).append(")");
@@ -81,6 +88,9 @@ class TelegramAlertService {
             append(text, "Draft PR", rs.getString("pr_url"));
             append(text, "Image ứng viên", rs.getString("tested_image"));
             append(text, "Bằng chứng ứng viên", rs.getString("fix_evidence"));
+            append(text, "EC2", rs.getString("production_instance"));
+            append(text, "Digest production", rs.getString("production_digest"));
+            append(text, "SSM command ID", rs.getString("command_id"));
             return new Alert(rs.getLong("id"), text.toString());
         }).optional().ifPresent(alert -> {
             long messageId = telegram.sendAlert(chatId, alert.text());

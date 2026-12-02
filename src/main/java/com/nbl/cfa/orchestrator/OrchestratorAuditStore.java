@@ -60,6 +60,14 @@ public class OrchestratorAuditStore {
         }
     }
 
+    @Transactional
+    public void recordProductionTestPassed(long runId, String payload, String binding) {
+        recordTransition(runId, OrchestratorState.TESTING, OrchestratorEvent.TEST_PASSED,
+                OrchestratorState.PROMOTE_PENDING, "test", "ok", payload);
+        jdbc.sql("UPDATE orchestrator_run SET production_binding = CAST(:binding AS jsonb) WHERE id = :id")
+                .param("binding", binding).param("id", runId).update();
+    }
+
     private boolean updateState(long runId, OrchestratorState fromState, OrchestratorState state) {
         return jdbc.sql("""
                         UPDATE orchestrator_run
@@ -94,6 +102,7 @@ public class OrchestratorAuditStore {
                 .param("agentId", agentId)
                 .param("status", status)
                 .param("notify", event == OrchestratorEvent.DEPLOY_FAILED || event == OrchestratorEvent.FIX_VALIDATED
+                        || event == OrchestratorEvent.PRODUCTION_DEPLOYED
                         || (toState == OrchestratorState.NEEDS_HUMAN
                             && event != OrchestratorEvent.PROMOTION_REJECTED
                             && event != OrchestratorEvent.PROMOTION_EXPIRED

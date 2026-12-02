@@ -52,6 +52,12 @@ public class OrchestratorStateMachine {
                 OrchestratorEvent.PROMOTION_APPROVED, OrchestratorState.PROMOTE_APPROVED,
                 OrchestratorEvent.PROMOTION_REJECTED, OrchestratorState.NEEDS_HUMAN,
                 OrchestratorEvent.PROMOTION_EXPIRED, OrchestratorState.NEEDS_HUMAN));
+        table.put(OrchestratorState.PROMOTE_APPROVED, Map.of(
+                OrchestratorEvent.START_PRODUCTION, OrchestratorState.PRODUCTION_DEPLOYING));
+        table.put(OrchestratorState.PRODUCTION_DEPLOYING, Map.of(
+                OrchestratorEvent.PRODUCTION_COMMAND_SUBMITTED, OrchestratorState.PRODUCTION_DEPLOYING,
+                OrchestratorEvent.PRODUCTION_DEPLOYED, OrchestratorState.PRODUCTION_DEPLOYED,
+                OrchestratorEvent.PRODUCTION_FAILED, OrchestratorState.NEEDS_HUMAN));
         this.transitions = Map.copyOf(table);
     }
 

@@ -1,13 +1,17 @@
 package com.nbl.cfa.orchestrator;
 
 import com.nbl.cfa.worker.LogCleaner;
+import com.nbl.cfa.production.ProductionTarget;
+import com.nbl.cfa.production.StagingImageEvidence;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -20,11 +24,21 @@ public class OrchestratorPipeline {
     private final OrchestratorCoordinator coordinator;
     private final StaleTestSupport staleTests;
     private final FixEligibility fix;
+    private final ProductionTarget production;
+    private final StagingImageEvidence stagingImages;
 
     public OrchestratorPipeline(OrchestratorCoordinator coordinator, StaleTestSupport staleTests, FixEligibility fix) {
+        this(coordinator, staleTests, fix, null, null);
+    }
+
+    @Autowired
+    public OrchestratorPipeline(OrchestratorCoordinator coordinator, StaleTestSupport staleTests, FixEligibility fix,
+                                ProductionTarget production, StagingImageEvidence stagingImages) {
         this.coordinator = coordinator;
         this.staleTests = staleTests;
         this.fix = fix;
+        this.production = production;
+        this.stagingImages = stagingImages;
     }
 
     public synchronized OrchestratorContext run(OrchestratorContext context,
@@ -61,6 +75,10 @@ public class OrchestratorPipeline {
             testTask = new AgentTask(testTask.taskId(), testTask.task(), input);
         }
 
+        Object repo = deployTask.input() == null ? null : deployTask.input().get("repo_full_name");
+        boolean productionEnabled = production != null && production.enabledFor(repo);
+        var beforeTest = productionEnabled ? stagingImages.inspect(testedImage)
+                : Optional.<StagingImageEvidence.Snapshot>empty();
         AgentInvocationResult test;
         try {
             test = coordinator.runAgent(testTask);
@@ -85,8 +103,15 @@ public class OrchestratorPipeline {
         if ("ok".equals(status) && output.path("passed").asBoolean() && failures.isEmpty()) {
             ObjectNode tested = ((ObjectNode) reply).deepCopy();
             tested.remove("tested_image");
+            tested.remove("production_binding");
             if (testedImage != null) {
                 tested.put("tested_image", testedImage);
+            }
+            var verified = beforeTest.filter(snapshot -> stagingImages.inspect(testedImage).filter(snapshot::equals).isPresent());
+            if (verified.isPresent()) {
+                var binding = tested.putObject("production_binding");
+                production.bind(binding, verified.get().digest());
+                return coordinator.productionTestPassed(context, tested, binding);
             }
             return coordinator.transition(context, OrchestratorEvent.TEST_PASSED, "test", "ok", tested);
         }

@@ -6,6 +6,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 import com.nbl.cfa.orchestrator.OrchestratorContext;
 import com.nbl.cfa.orchestrator.OrchestratorCoordinator;
@@ -51,7 +52,13 @@ public class TelegramApprovalService {
     void sendPendingRequest() {
         store.enqueue(repo, chatId, reviewerId, timeoutMinutes);
         store.reserveNotification(repo, chatId, reviewerId).ifPresent(request -> {
-            telegram.sendApproval(chatId, "Duyệt image đã kiểm thử trên staging?"
+            var target = productionBinding(request);
+            String prompt = target == null ? "Ghi nhận duyệt kết quả staging?"
+                    : "Duyệt triển khai production lên EC2?"
+                    + "\nĐích: " + target.path("region").asText() + " / " + target.path("instance_id").asText()
+                    + "\nSSM: " + target.path("document").asText() + " v" + target.path("document_version").asText()
+                    + "\nDigest: " + target.path("digest").asText();
+            telegram.sendApproval(chatId, prompt
                     + "\nRepo: " + request.repo() + "\nRun: " + request.taskId()
                     + "\nImage: " + request.image() + "\nHết hạn: " + request.expiresAt().toInstant(), request.id());
             store.markNotified(request.id());
@@ -100,9 +107,17 @@ public class TelegramApprovalService {
         if (actor != null) {
             payload.put("reviewer_id", actor.longValue());
         }
+        var target = productionBinding(request);
+        if (target != null) {
+            payload.set("production_binding", target);
+        }
         var context = new OrchestratorContext(request.runId(),
                 new OrchestratorRun(request.taskId(), OrchestratorState.PROMOTE_PENDING));
         coordinator.transition(context, decision.event, null, decision.name().toLowerCase(java.util.Locale.ROOT), payload);
+    }
+
+    private JsonNode productionBinding(TelegramApprovalStore.Request request) {
+        return request.productionBinding() == null ? null : jsonMapper.readTree(request.productionBinding());
     }
 
     private enum Decision {
