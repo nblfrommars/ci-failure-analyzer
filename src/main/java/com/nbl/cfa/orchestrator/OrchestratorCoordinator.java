@@ -63,6 +63,12 @@ public class OrchestratorCoordinator {
         return executeAgentStep(context, task, successEvent, failureEvent).result();
     }
 
+    OrchestratorContext productionTestPassed(OrchestratorContext context, JsonNode payload, JsonNode binding) {
+        var next = stateMachine.transition(context.run(), OrchestratorEvent.TEST_PASSED);
+        auditStore.recordProductionTestPassed(context.auditRunId(), toJson(payload), toJson(binding));
+        return new OrchestratorContext(context.auditRunId(), next);
+    }
+
     public AgentStepResult executeAgentWithContext(OrchestratorContext context,
                                                    AgentTask task,
                                                    OrchestratorEvent successEvent,

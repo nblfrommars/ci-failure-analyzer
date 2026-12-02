@@ -1,0 +1,24 @@
+schemaVersion: '2.2'
+description: Deploy an approved ci-sandbox image to the production demo host.
+parameters:
+  CommitSha:
+    type: String
+    description: Full commit SHA that passed staging E2E.
+    allowedPattern: '^[0-9a-f]{40}$'
+    interpolationType: ENV_VAR
+  ImageDigest:
+    type: String
+    description: GHCR digest recorded for that image during staging validation.
+    allowedPattern: '^sha256:[0-9a-f]{64}$'
+    interpolationType: ENV_VAR
+mainSteps:
+  - name: promoteCiSandbox
+    action: aws:runShellScript
+    precondition:
+      StringEquals:
+        - platformType
+        - Linux
+    inputs:
+      timeoutSeconds: '300'
+      runCommand:
+        - 'exec /usr/bin/bash /opt/ci-sandbox-production/promote.sh "${SSM_CommitSha:?missing CommitSha}" "${SSM_ImageDigest:?missing ImageDigest}"'

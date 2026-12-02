@@ -71,6 +71,11 @@ cfa:
     openclaw:
       executable: ${OPENCLAW_EXECUTABLE:openclaw.cmd}
       timeout-seconds: ${OPENCLAW_TIMEOUT_SECONDS:300}
+  production:
+    enabled: ${CFA_PRODUCTION_ENABLED:false}
+    instance-id: ${CFA_PRODUCTION_INSTANCE_ID:}
+    document-version: ${CFA_PRODUCTION_DOCUMENT_VERSION:1}
+    aws-executable: ${CFA_PRODUCTION_AWS_EXECUTABLE:aws}
   testgen:
     demo-repo: ${CFA_TESTGEN_DEMO_REPO:${CFA_ORCHESTRATOR_DEMO_REPO:nblfrommars/ci-sandbox}}
     internal-token: ${CFA_TESTGEN_INTERNAL_TOKEN:}

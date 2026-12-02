@@ -42,7 +42,8 @@ class TelegramApprovalIntegrationTest {
         var dataSource = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
         new ResourceDatabasePopulator(new ClassPathResource("db/migration/V3__orchestrator_audit.sql"),
                 new ClassPathResource("db/migration/V4__telegram_approval.sql"),
-                new ClassPathResource("db/migration/V7__telegram_alert.sql")).execute(dataSource);
+                new ClassPathResource("db/migration/V7__telegram_alert.sql"),
+                new ClassPathResource("db/migration/V11__production_promotion.sql")).execute(dataSource);
         JdbcClient jdbc = JdbcClient.create(dataSource);
         var store = new TelegramApprovalStore(jdbc);
         var json = JsonMapper.builder().build();
@@ -85,7 +86,41 @@ class TelegramApprovalIntegrationTest {
                 SELECT count(*) FROM orchestrator_event WHERE orchestrator_run_id = :run AND event LIKE 'PROMOTION_%'
                 """).param("run", approvalRun).query(Integer.class).single());
         assertEquals(0, jdbc.sql("SELECT count(*) FROM telegram_alert").query(Integer.class).single());
+        verifyProductionApproval(jdbc, tx, image, json, store);
         verifyRollbackNotification(jdbc, tx, image);
+    }
+
+    private void verifyProductionApproval(JdbcClient jdbc, TransactionTemplate tx, String image,
+                                          JsonMapper json, TelegramApprovalStore store) {
+        var audit = new OrchestratorAuditStore(jdbc, mock(FailureAnalysisStore.class));
+        var coordinator = new OrchestratorCoordinator(mock(OpenClawAgentClient.class), new OrchestratorStateMachine(),
+                audit, json);
+        var telegram = mock(TelegramClient.class);
+        var service = new TelegramApprovalService(store, telegram, coordinator, json, "demo/repo", 42, 99, 30);
+        long run = audit.createRunIfAbsent("production-bound", "demo/repo", 152L, 1,
+                OrchestratorState.TESTING, "local", "fixture").orElseThrow();
+        String binding = json.createObjectNode().put("region", "ap-southeast-2")
+                .put("instance_id", "i-0123456789abcdef0").put("document", "CfaDeployCiSandboxProduction")
+                .put("document_version", "1").put("digest", "sha256:" + "b".repeat(64)).toString();
+        tx.executeWithoutResult(status -> audit.recordProductionTestPassed(run,
+                json.createObjectNode().put("tested_image", image).toString(), binding));
+        store.enqueue("demo/repo", 42, 99, 30);
+        UUID approval = approvalId(jdbc, run);
+        tx.executeWithoutResult(status -> service.handle(update(99, "approve", approval)));
+        assertEquals("PROMOTE_PENDING", state(jdbc, run));
+        service.sendPendingRequest();
+        var text = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(telegram).sendApproval(eq(42L), text.capture(), eq(approval));
+        assertTrue(text.getValue().contains("i-0123456789abcdef0"));
+        assertTrue(text.getValue().contains(image));
+        assertTrue(text.getValue().contains("sha256:" + "b".repeat(64)));
+        tx.executeWithoutResult(status -> service.handle(update(99, "approve", approval)));
+        assertEquals("PROMOTE_APPROVED", state(jdbc, run));
+        String recorded = jdbc.sql("""
+                SELECT (payload->'production_binding')::text FROM orchestrator_event
+                 WHERE orchestrator_run_id = :run AND event = 'PROMOTION_APPROVED'
+                """).param("run", run).query(String.class).single();
+        assertEquals(json.readTree(binding), json.readTree(recorded));
     }
 
     private void verifyRollbackNotification(JdbcClient jdbc, TransactionTemplate tx, String baseline) {
