@@ -2,6 +2,7 @@ package com.nbl.cfa.orchestrator;
 
 import com.nbl.cfa.analyzer.FailureAnalysisStore;
 import java.util.Optional;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,10 +13,13 @@ public class OrchestratorAuditStore {
 
     private final JdbcClient jdbc;
     private final FailureAnalysisStore analyses;
+    private final boolean analyzerEnabled;
 
-    public OrchestratorAuditStore(JdbcClient jdbc, FailureAnalysisStore analyses) {
+    public OrchestratorAuditStore(JdbcClient jdbc, FailureAnalysisStore analyses,
+                                  @Value("${cfa.analyzer.enabled:true}") boolean analyzerEnabled) {
         this.jdbc = jdbc;
         this.analyses = analyses;
+        this.analyzerEnabled = analyzerEnabled;
     }
 
     public Optional<Long> createRunIfAbsent(String taskId, String repoFullName, Long githubRunId,
@@ -43,20 +47,39 @@ public class OrchestratorAuditStore {
     @Transactional
     public void recordTransition(long runId, OrchestratorState fromState, OrchestratorEvent event,
                                  OrchestratorState toState, String agentId, String status, String payloadJson) {
+        boolean notify = event == OrchestratorEvent.FIX_VALIDATED || event == OrchestratorEvent.PRODUCTION_DEPLOYED
+                || (toState == OrchestratorState.NEEDS_HUMAN && event != OrchestratorEvent.PROMOTION_REJECTED
+                    && event != OrchestratorEvent.PROMOTION_EXPIRED && event != OrchestratorEvent.DEPLOY_NEEDS_HUMAN);
+        long eventId = transition(runId, fromState, event, toState, agentId, status, payloadJson, notify);
+        if (event == OrchestratorEvent.DEPLOY_FAILED && (!analyzerEnabled || !analyses.enqueueDeploy(eventId, payloadJson))) {
+            finishDeployReview(runId, false, analyzerEnabled ? "deploy_analysis_unavailable" : "deploy_analyzer_disabled", "{}");
+        }
+    }
+
+    private long transition(long runId, OrchestratorState fromState, OrchestratorEvent event,
+                            OrchestratorState toState, String agentId, String status, String payloadJson, boolean notify) {
         if (!updateState(runId, fromState, toState)) {
             throw new IllegalStateException("Trạng thái Orchestrator đã thay đổi: run " + runId);
         }
-        long eventId = recordEvent(runId, fromState, event, toState, agentId, status, payloadJson);
-        if (event == OrchestratorEvent.DEPLOY_FAILED) {
-            analyses.enqueueDeploy(eventId, payloadJson);
+        return recordEvent(runId, fromState, event, toState, agentId, status, payloadJson, notify);
+    }
+
+    @Transactional
+    public void finishDeployReview(long runId, boolean eligible, String status, String payloadJson) {
+        if (updateState(runId, OrchestratorState.FAILED, OrchestratorState.NEEDS_HUMAN)) {
+            recordEvent(runId, OrchestratorState.FAILED, OrchestratorEvent.DEPLOY_NEEDS_HUMAN,
+                    OrchestratorState.NEEDS_HUMAN, "analyzer", status, payloadJson, !eligible);
         }
     }
 
     @Transactional
-    public void finishDeployReview(long runId, String status, String payloadJson) {
-        if (updateState(runId, OrchestratorState.FAILED, OrchestratorState.NEEDS_HUMAN)) {
-            recordEvent(runId, OrchestratorState.FAILED, OrchestratorEvent.DEPLOY_NEEDS_HUMAN,
-                    OrchestratorState.NEEDS_HUMAN, "analyzer", status, payloadJson);
+    void finishFixProposal(long runId, boolean deployFix, boolean opened, String status, String payloadJson) {
+        if (opened) {
+            transition(runId, OrchestratorState.NEEDS_HUMAN, OrchestratorEvent.FIX_PR_OPENED,
+                    OrchestratorState.FIX_PR_PENDING, "fix", status, payloadJson, deployFix);
+        } else if (deployFix && updateState(runId, OrchestratorState.NEEDS_HUMAN, OrchestratorState.NEEDS_HUMAN)) {
+            recordEvent(runId, OrchestratorState.NEEDS_HUMAN, OrchestratorEvent.FIX_PROPOSAL_FAILED,
+                    OrchestratorState.NEEDS_HUMAN, "fix", status, payloadJson, true);
         }
     }
 
@@ -82,7 +105,7 @@ public class OrchestratorAuditStore {
 
     private long recordEvent(long runId, OrchestratorState fromState,
                             OrchestratorEvent event, OrchestratorState toState,
-                            String agentId, String status, String payloadJson) {
+                            String agentId, String status, String payloadJson, boolean notify) {
         return jdbc.sql("""
                         WITH recorded AS (
                             INSERT INTO orchestrator_event
@@ -101,12 +124,7 @@ public class OrchestratorAuditStore {
                 .param("toState", toState.name())
                 .param("agentId", agentId)
                 .param("status", status)
-                .param("notify", event == OrchestratorEvent.DEPLOY_FAILED || event == OrchestratorEvent.FIX_VALIDATED
-                        || event == OrchestratorEvent.PRODUCTION_DEPLOYED
-                        || (toState == OrchestratorState.NEEDS_HUMAN
-                            && event != OrchestratorEvent.PROMOTION_REJECTED
-                            && event != OrchestratorEvent.PROMOTION_EXPIRED
-                            && event != OrchestratorEvent.DEPLOY_NEEDS_HUMAN))
+                .param("notify", notify)
                 .param("payload", payloadJson == null ? "{}" : payloadJson)
                 .query(Long.class).single();
     }

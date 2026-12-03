@@ -51,15 +51,18 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.json.JsonMapper;
 
-@SpringBootTest(properties = {"cfa.telegram.enabled=false", "cfa.analyzer.enabled=false",
+@SpringBootTest(properties = {"cfa.telegram.enabled=false", "cfa.analyzer.enabled=true",
         "cfa.orchestrator.enabled=false"})
 @Import(TestcontainersConfiguration.class)
 class WorkflowRunGateIntegrationTest {
@@ -79,6 +82,7 @@ class WorkflowRunGateIntegrationTest {
     @Autowired private FixEligibility fix;
     @Autowired private FixProposalStore proposals;
     @Autowired private JsonMapper json;
+    @MockitoBean private FailureAnalyzer scheduledAnalyzer;
 
     private WorkflowRunWorker worker;
     private OrchestratorPipeline pipeline;
@@ -300,6 +304,7 @@ class WorkflowRunGateIntegrationTest {
         sendSignedRun(903, 1, sha, IMAGE, "success");
         sendSignedRun(903, 1, sha, IMAGE, "success");
         assertEquals(List.of("pending"), analysisStatuses(903));
+        assertEquals(List.of(), alertEvents(903));
         assertTrue(analysisValue(903, "cast(evidence as text)").contains("authentication required"));
         assertFalse(analysisValue(903, "cast(evidence as text)").contains("fixture-secret-value"));
         assertFalse(jdbc.sql("SELECT CAST(payload AS text) FROM orchestrator_event WHERE id = "
@@ -334,10 +339,7 @@ class WorkflowRunGateIntegrationTest {
                 SELECT e.status FROM orchestrator_event e JOIN orchestrator_run r ON r.id = e.orchestrator_run_id
                  WHERE r.github_run_id = 903 AND e.event = 'DEPLOY_NEEDS_HUMAN' ORDER BY r.run_attempt
                 """).query(String.class).list());
-        assertEquals(2, jdbc.sql("""
-                SELECT count(*) FROM telegram_alert t JOIN orchestrator_event e ON t.event_id = e.id
-                JOIN orchestrator_run r ON r.id = e.orchestrator_run_id WHERE r.github_run_id = 903
-                """).query(Integer.class).single());
+        assertEquals(List.of("DEPLOY_NEEDS_HUMAN", "DEPLOY_NEEDS_HUMAN"), alertEvents(903));
         verify(agents, times(2)).call(eq("deploy"), any());
         verify(agents, times(2)).call(eq("analyzer"), any());
     }
@@ -346,6 +348,14 @@ class WorkflowRunGateIntegrationTest {
         return jdbc.sql("""
                 SELECT a.status FROM failure_analysis a JOIN pipeline_run r ON r.id = a.pipeline_run_id
                  WHERE r.github_run_id = :run ORDER BY r.run_attempt
+                """).param("run", run).query(String.class).list();
+    }
+
+    private List<String> alertEvents(long run) {
+        return jdbc.sql("""
+                SELECT e.event FROM telegram_alert t JOIN orchestrator_event e ON t.event_id = e.id
+                JOIN orchestrator_run r ON r.id = e.orchestrator_run_id WHERE r.github_run_id = :run
+                ORDER BY e.id
                 """).param("run", run).query(String.class).list();
     }
 
@@ -406,21 +416,23 @@ class WorkflowRunGateIntegrationTest {
         verify(github, times(2)).publishFix(installation, target, candidate);
     }
 
-    @Test
-    void proposesDeployFixUsingOnlyEvidenceLinesCitedByTheAnalyzer() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void notifiesOnlyAfterDeployFixPublicationResolves(boolean publishes) {
         String sha = "56".repeat(20);
         String candidate = "57".repeat(20);
-        long run = 1008;
+        long run = publishes ? 1008 : 1009;
         long installation = 42L;
         store.upsertPipelineRun(store.upsertProject(REPO, installation),
-                new WorkflowRunMessage("deploy-fix-fixture", installation, REPO, run, 1, sha,
+                new WorkflowRunMessage("deploy-fix-fixture-" + run, installation, REPO, run, 1, sha,
                         "main", null, "completed", "success", null, IMAGE, "push"));
-        long auditId = auditStore.createRunIfAbsent("deploy-fix-fixture", REPO, run, 1,
+        long auditId = auditStore.createRunIfAbsent("deploy-fix-fixture-" + run, REPO, run, 1,
                 OrchestratorState.DEPLOYING, "cloud", "fixture").orElseThrow();
         var failure = json.createObjectNode();
         failure.putObject("output").put("log", "Missing setting at app/src/App.tsx:4\nUnrelated diagnostic");
         auditStore.recordTransition(auditId, OrchestratorState.DEPLOYING, OrchestratorEvent.DEPLOY_FAILED,
                 OrchestratorState.FAILED, "deploy", "failed", failure.toString());
+        assertEquals(List.of(), alertEvents(run));
         when(agents.call(eq("analyzer"), any())).thenAnswer(call -> {
             AgentTask task = call.getArgument(1);
             var reply = json.createObjectNode().put("task_id", task.taskId())
@@ -431,6 +443,7 @@ class WorkflowRunGateIntegrationTest {
             return new AgentInvocationResult("analyzer", false, 0, reply, "");
         });
         new FailureAnalyzer(analyses, agents, completion).processNext();
+        assertEquals(List.of(), alertEvents(run));
 
         var registry = new RepoRegistry(Path.of("config/repos.yml"));
         String branch = "ai/fix-" + auditId;
@@ -446,10 +459,19 @@ class WorkflowRunGateIntegrationTest {
                     """.formatted(task.taskId())), "");
         });
         when(github.prepareFixCommit(installation, target, source, "const enabled = true;\n")).thenReturn(candidate);
-        when(github.publishFix(installation, target, candidate))
-                .thenReturn(new GitHubApiClient.FixPullRequest(82, "https://github.com/" + REPO + "/pull/82"));
-        new FixProposalWorker(proposals, registry, agents, github).processNext();
-        assertEquals("FIX_PR_PENDING", jdbc.sql("SELECT state FROM orchestrator_run WHERE id = :id")
+        var publication = when(github.publishFix(installation, target, candidate))
+                .thenThrow(new IllegalStateException("connection"));
+        if (publishes) {
+            publication.thenReturn(new GitHubApiClient.FixPullRequest(82, "https://github.com/" + REPO + "/pull/82"));
+        }
+        var fixWorker = new FixProposalWorker(proposals, registry, agents, github);
+        fixWorker.processNext();
+        assertEquals(List.of(), alertEvents(run));
+        jdbc.sql("UPDATE fix_proposal SET available_at = now() WHERE audit_id = :id").param("id", auditId).update();
+        fixWorker.processNext();
+        fixWorker.processNext();
+        assertEquals(List.of(publishes ? "FIX_PR_OPENED" : "FIX_PROPOSAL_FAILED"), alertEvents(run));
+        assertEquals(publishes ? "FIX_PR_PENDING" : "NEEDS_HUMAN", jdbc.sql("SELECT state FROM orchestrator_run WHERE id = :id")
                 .param("id", auditId).query(String.class).single());
         verify(agents).call(eq("fix"), any());
     }

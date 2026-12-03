@@ -37,10 +37,10 @@ public class FailureAnalysisStore {
                 """).param("run", pipelineRunId).param("evidence", snapshot(String.join("\n", logs))).update();
     }
 
-    public void enqueueDeploy(long eventId, String payload) {
+    public boolean enqueueDeploy(long eventId, String payload) {
         var output = json.readTree(payload == null ? "{}" : payload).path("output");
         String log = output.path("log").asText("") + "\n" + output.path("error").asText("");
-        jdbc.sql("""
+        return jdbc.sql("""
                 INSERT INTO failure_analysis (pipeline_run_id, deploy_event_id, head_sha, stage, evidence)
                 SELECT r.id, e.id, lower(r.head_sha), 'deploy', CAST(:evidence AS jsonb)
                   FROM orchestrator_event e
@@ -51,7 +51,7 @@ public class FailureAnalysisStore {
                  WHERE e.id = :event AND e.event = 'DEPLOY_FAILED' AND o.llm_profile = 'cloud'
                    AND r.head_sha ~ '^[0-9a-fA-F]{40}$'
                 ON CONFLICT DO NOTHING
-                """).param("event", eventId).param("evidence", snapshot(log)).update();
+                """).param("event", eventId).param("evidence", snapshot(log)).update() == 1;
     }
 
     boolean usesCloud(String repo) {

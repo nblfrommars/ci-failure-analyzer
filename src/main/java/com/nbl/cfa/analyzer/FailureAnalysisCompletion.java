@@ -33,7 +33,7 @@ public class FailureAnalysisCompletion {
             payload.put("cause_code", outcome.causeCode());
         }
         payload.set("fix_eligibility", json.valueToTree(decision));
-        audit.finishDeployReview(job.auditId(), decision.eligible() ? "fix_candidate" : decision.reason(),
+        audit.finishDeployReview(job.auditId(), decision.eligible(), decision.eligible() ? "fix_candidate" : decision.reason(),
                 payload.toString());
     }
 }

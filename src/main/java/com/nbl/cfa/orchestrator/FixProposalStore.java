@@ -92,13 +92,16 @@ public class FixProposalStore {
                 """).param("id", job.auditId()).param("token", job.token()).param("number", prNumber)
                 .param("url", prUrl).param("result", result)
                 .param("status", prNumber == null ? "needs_human" : "published").update();
-        if (updated == 1 && prNumber != null) {
-            var payload = json.createObjectNode().put("pr_number", prNumber).put("pr_url", prUrl)
-                    .put("head_sha", commitSha).put("base_sha", job.baseSha()).put("branch", job.branch())
-                    .put("file", job.file()).put("source", job.source());
-            audit.recordTransition(job.auditId(), OrchestratorState.NEEDS_HUMAN, OrchestratorEvent.FIX_PR_OPENED,
-                    OrchestratorState.FIX_PR_PENDING, "fix", "draft_opened", payload.toString());
+        if (updated != 1) {
+            return;
         }
+        var payload = json.createObjectNode().put("base_sha", job.baseSha()).put("branch", job.branch())
+                .put("file", job.file()).put("source", job.source());
+        if (prNumber != null) {
+            payload.put("pr_number", prNumber).put("pr_url", prUrl).put("head_sha", commitSha);
+        }
+        audit.finishFixProposal(job.auditId(), "DEPLOY_NEEDS_HUMAN".equals(job.source()),
+                prNumber != null, result, payload.toString());
     }
 
     void retryPublication(Job job) {
