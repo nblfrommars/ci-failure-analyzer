@@ -1,6 +1,6 @@
 # Kế hoạch hoàn thiện CI Failure Analyzer
 
-> Cập nhật phạm vi và kế hoạch nghiệm thu: 2026-12-02
+> Cập nhật phạm vi và kế hoạch nghiệm thu: 2026-12-04
 > Nguồn yêu cầu: `AGENTS.md` và đối chiếu code hiện tại của repo này.
 > Checklist triển khai scope mới nằm ở mục [Phạm vi đã chốt và tiêu chí nghiệm thu](#phạm-vi-đã-chốt-và-tiêu-chí-nghiệm-thu--2026-11-30). Các mốc chạy thật được ghi theo ngày kiểm thử.
 
@@ -546,6 +546,8 @@ Thiết kế nằm ở [AGENTS.md](AGENTS.md), mục 5 và 8. Các mục sau c�
     - Ảnh chụp lần bấm lặp xác nhận Telegram hiển thị “Yêu cầu đã hết hạn, đã xử lý hoặc không tồn tại.” Audit ghi yêu cầu đã được duyệt ở lần bấm đầu.
     - Document thử trả `deploy_failed_rolled_back` và exit `7` theo kịch bản lỗi health có kiểm soát. Đã dọn Compose project thử, kiểm tra production vẫn `healthy` với cùng container và khôi phục CFA về document production, health `UP`.
 
-- [ ] **Mở rộng `ci-sandbox` bằng một luồng frontend gọi API.** Thêm một màn hình nhỏ, chẳng hạn danh sách công việc mẫu, để React gọi API tương đối `/api/...` từ backend Node hiện có. Hiển thị trạng thái đang tải, kết quả và lỗi có nút thử lại. Cấu hình môi trường GitHub Actions để Playwright kiểm tra được cả frontend và backend, vì hiện CI chỉ khởi động Vite. Giữ hợp đồng `/api/health`, cổng staging và image GHCR theo SHA. Thêm Playwright cho luồng thành công và một ca lỗi API có kiểm soát, rồi xác minh webhook thật đi qua deploy staging và E2E của CFA. Dùng lượt chạy này làm mốc đo input token nếu thu được số liệu usage.
+- [x] **Nghiệm thu luồng Work items trên `ci-sandbox` ngày 2026-12-04.** React gọi `/api/work-items` từ backend Node. Playwright kiểm tra ca API trả dữ liệu và ca HTTP 404 có nút thử lại.
+  - **Staging, audit `81`:** [Playwright CI](https://github.com/nblfrommars/ci-sandbox/actions/runs/47155468333) và [build image](https://github.com/nblfrommars/ci-sandbox/actions/runs/47155468570) cùng pass trên SHA `69865ff`. Webhook thật đưa CFA qua `DEPLOY_SUCCEEDED` và `TEST_PASSED` với `tests/work-items.spec.ts`. Yêu cầu duyệt hết hiệu lực khi đóng lượt smoke. Khi triển khai lại image này lên staging, `/api/health` trả `healthy`, `/api/work-items` trả 3 mục và Playwright pass 2/2.
+  - **Production, audit `82`:** SHA `81909a2` trên `ci-sandbox/main` qua [Playwright CI](https://github.com/nblfrommars/ci-sandbox/actions/runs/47158385478) và [build image](https://github.com/nblfrommars/ci-sandbox/actions/runs/47158385463). CFA `f435172` ghi `DEPLOY_SUCCEEDED`, `TEST_PASSED` và `PROMOTION_APPROVED` lúc 00:10:10 giờ Việt Nam. Sau khi reviewer duyệt, AWS SSM trả `Success`, exit `0`, với SHA và digest khớp image đã kiểm chứng trên staging. CFA ghi `PRODUCTION_DEPLOYED` lúc 00:10:27 và Telegram xác nhận tin `51`.
 
 - [ ] **Giảm input token gửi Gemini.** Thực hiện sau khi nghiệm thu luồng gọi API mới của `ci-sandbox`. Rút gọn `diff_summary` của Test Agent, giữ `head_sha`, danh sách file đổi và các đoạn diff liên quan. Giới hạn log gửi Triage và Analyzer vào các dòng quanh lỗi, giữ mã lỗi và bằng chứng dùng để phân loại. So sánh lượng input token trước và sau trên cùng ca thử khi có số liệu usage, đồng thời kiểm tra Playwright và kết quả phân loại.
