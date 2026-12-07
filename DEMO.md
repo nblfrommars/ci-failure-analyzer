@@ -82,7 +82,26 @@ $env:JAVA_TOOL_OPTIONS = ($env:JAVA_TOOL_OPTIONS + ' -Dcfa.telegram.approval-tim
 
 Sau khi đặt biến, chạy `.\dev.local.ps1 -SkipDocker` và kiểm tra `/actuator/health` lại. Sau ca 8, đóng cửa sổ cấu hình riêng và khởi động CFA trong cửa sổ mới với cấu hình thường dùng.
 
-### 2.3. Tạo lượt mới và tìm audit
+### 2.3. Mở production từ máy Windows qua SSM
+
+Cài AWS CLI và Session Manager Plugin, rồi đăng nhập bằng AWS profile có quyền mở phiên trên EC2 production. Tunnel chuyển tiếp cổng `15174` trên máy local tới cổng `5174` trên EC2. [Tài liệu AWS về chuyển tiếp cổng](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-sessions-start.html#sessions-start-port-forwarding)
+
+```powershell
+$env:Path = "$env:ProgramFiles\Amazon\SessionManagerPlugin\bin;$env:Path"
+$instanceId = Read-Host 'EC2 production instance ID'
+$awsProfile = Read-Host 'AWS CLI profile'
+
+aws ssm start-session `
+  --target $instanceId `
+  --document-name AWS-StartPortForwardingSession `
+  --parameters 'portNumber=5174,localPortNumber=15174' `
+  --region ap-southeast-2 `
+  --profile $awsProfile
+```
+
+Khi terminal báo `Port 15174 opened`, mở [giao diện production](http://127.0.0.1:15174/), [backend health](http://127.0.0.1:15174/api/health) hoặc [Work items API](http://127.0.0.1:15174/api/work-items). Giữ PowerShell mở trong lúc xem và bấm `Ctrl+C` để đóng tunnel. Nếu phiên đăng nhập AWS hết hạn, đăng nhập lại profile rồi chạy lại lệnh.
+
+### 2.4. Tạo lượt mới và tìm audit
 
 - Trong **Actions → Build and publish image**, mở một run còn chạy lại được, thuộc nhánh CFA đang theo dõi, có thay đổi app và có **Playwright Tests** xanh trên **cùng SHA**. Chọn **Re-run all jobs**. GitHub dùng lại SHA và ref gốc, tăng số attempt. Dùng một attempt riêng cho mỗi ca Telegram. [Hướng dẫn chạy lại workflow của GitHub](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 - Run `46896813741` cho SHA `cb8d5c6947905d41710068cbe571049d96c7b113` đã dùng cho đích thử. Nếu GitHub đã hết thời hạn rerun, chọn run tương đương mới hơn cho các ca 1, 7, 8. Riêng fixture rollback trong ca 9 và 10 được cấu hình theo SHA ứng viên của lượt thử. Chuẩn bị lại fixture có kiểm soát hoặc dùng bằng chứng đã nghiệm thu khi SHA đó không còn chạy lại được.
@@ -215,7 +234,7 @@ Mỗi ca dùng một audit mới. Đối chiếu document `CfaVerifyCiSandboxRol
 
 ### Ca 7 — Từ chối
 
-1. Dùng thời hạn thường và rerun một build xanh theo mục 2.3. Đợi `PROMOTE_PENDING` và tin Telegram.
+1. Dùng thời hạn thường và rerun một build xanh theo mục 2.4. Đợi `PROMOTE_PENDING` và tin Telegram.
 2. Bấm **Từ chối** ở đúng tin. Bot báo đã ghi nhận từ chối.
 3. Kiểm tra `decision=REJECTED`, đúng một `PROMOTION_REJECTED`, trạng thái `NEEDS_HUMAN`. `production_command_id` trống và số lệnh SSM cho audit là **0**.
 
