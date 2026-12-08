@@ -29,14 +29,27 @@ Kịch bản gợi ý nếu có khoảng 15 phút trên lớp: chạy ca 1 hoặ
 1. Mở repo CFA tại `C:\Hoc\ci-failure-analyzer` và repo app demo tại `C:\Hoc\ci-sandbox`. Kiểm tra `git status --short` ở cả hai. Giữ lại thay đổi cá nhân và dùng nhánh riêng cho fixture lỗi.
 2. Bật Docker Desktop. Mở Gateway OpenClaw và tunnel ngrok đã cấu hình. Kiểm tra GitHub App đang cài cho `nblfrommars/ci-sandbox`, có delivery `push` và `workflow_run` tới `/webhooks/github`. Trong GitHub App, kiểm tra delivery gần nhất được CFA chấp nhận.
 3. Kiểm tra [.env.local.example](.env.local.example) để đối chiếu tên biến. Dùng `.env.local` hiện có cho GitHub App, Gemini, Telegram và token nội bộ Test Agent. Giữ terminal cấu hình và giá trị token ngoài màn hình trình chiếu. Xác nhận `CFA_ORCHESTRATOR_ENABLED=true`, `CFA_TELEGRAM_ENABLED=true` và registry đọc được [config/repos.yml](config/repos.yml).
-4. Mở PowerShell tại repo CFA. Nếu CFA đã chạy và `health` là `UP`, dùng tiến trình đó với đúng cấu hình của ca. Khi cần đổi cấu hình, dừng CFA từ terminal đang chạy bằng `Ctrl+C`, rồi chạy lại script trong terminal phù hợp. Chỉ chạy một CFA dùng bot demo trong cùng thời điểm.
+4. Chọn PowerShell hoặc Git Bash để chạy CFA. Nếu CFA đã chạy và `health` là `UP`, dùng tiến trình đó với đúng cấu hình của ca. Khi cần đổi cấu hình, dừng CFA từ terminal đang chạy bằng `Ctrl+C`, rồi chạy lại script trong terminal phù hợp. Chỉ chạy một CFA dùng bot demo trong cùng thời điểm.
+
+Trong PowerShell, chạy:
 
 ```powershell
 Set-Location C:\Hoc\ci-failure-analyzer
 .\dev.local.ps1
 ```
 
-Nếu Docker Compose của CFA đã chạy, dùng `.\dev.local.ps1 -SkipDocker` để khởi động lại riêng CFA. Từ terminal thứ hai kiểm tra:
+Nếu Docker Compose của CFA đã chạy, dùng `.\dev.local.ps1 -SkipDocker` để khởi động lại riêng CFA.
+
+Trong Git Bash, bật Docker Desktop rồi chạy:
+
+```bash
+cd /c/Hoc/ci-failure-analyzer
+bash ./dev.local.sh
+```
+
+Script đọc `.env.local`, khởi động Docker Compose và chạy Spring Boot bằng JDK 21. Khi CFA đã lên, mở [Actuator health](http://127.0.0.1:8080/actuator/health) để kiểm tra. Dừng Spring Boot bằng `Ctrl+C` trong Git Bash.
+
+Để kiểm tra CFA, Gateway và staging từ một terminal PowerShell thứ hai, chạy:
 
 ```powershell
 docker compose ps
