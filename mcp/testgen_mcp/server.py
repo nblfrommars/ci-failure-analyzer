@@ -16,7 +16,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 TARGET_ROOT = Path(os.getenv("CI_SANDBOX_ROOT", str(PROJECT_ROOT.parent / "ci-sandbox"))).resolve()
 ALLOWED_ROOT = (TARGET_ROOT / "app" / "e2e" / "tests" / "ai-generated").resolve()
 MAX_OUTPUT_CHARS = 800
+MAX_SPEC_PREVIEW_CHARS = 1600
 STAGING_URL = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})")
+PRIVATE_KEY = re.compile(r"-----BEGIN [^\n]*PRIVATE KEY-----.*?(?:-----END [^\n]*PRIVATE KEY-----|\Z)", re.DOTALL)
 PRIVATE_LOG_LINE = re.compile(
     r"""^.*(?:authorization|cookie|password|passwd|secret|api[-_ ]?key|token|private[-_ ]?key)\s*["']?\s*[:=].*$""",
     re.IGNORECASE | re.MULTILINE,
@@ -47,6 +49,36 @@ def _allowed_test_path(relative_path: str) -> Path:
     return path
 
 
+def _existing_spec_path(relative_path: str) -> Path:
+    app_root = TARGET_ROOT / "app"
+    relative = Path(relative_path)
+    path = app_root / relative
+    test_roots = (("tests",), ("e2e", "tests"))
+    if (relative.anchor or ".." in relative.parts
+            or not any(relative.parts[:len(root)] == root for root in test_roots)
+            or not path.name.endswith(".spec.ts") or path.resolve() != path or not path.is_file()):
+        raise ValueError("Chỉ dùng spec TypeScript trong tests/ hoặc e2e/tests/ của app")
+    return path
+
+
+@mcp.tool()
+def get_test_evidence(relative_path: str) -> dict[str, Any]:
+    """Đọc đoạn đầu một spec hiện có để đối chiếu thao tác và assertion; không chạy hay sửa spec."""
+    path = _existing_spec_path(relative_path)
+    app_root = TARGET_ROOT / "app"
+    with path.open(encoding="utf-8", errors="replace") as spec:
+        source = spec.read(MAX_SPEC_PREVIEW_CHARS + 1)
+    truncated = len(source) > MAX_SPEC_PREVIEW_CHARS
+    if truncated:
+        source = source.rpartition("\n")[0]
+    preview = _clean_output(PRIVATE_KEY.sub("[redacted]", source), app_root)
+    return {
+        "test_path": path.relative_to(app_root).as_posix(),
+        "preview": preview[:MAX_SPEC_PREVIEW_CHARS],
+        "truncated": truncated or len(preview) > MAX_SPEC_PREVIEW_CHARS,
+    }
+
+
 @mcp.tool()
 def write_test(relative_path: str, content: str) -> dict[str, Any]:
     """Ghi một test TypeScript vào đúng allowlist ai-generated; không ghi file app."""
@@ -59,8 +91,8 @@ def write_test(relative_path: str, content: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def run_tests(relative_path: str = "", timeout_seconds: int = 300, staging_url: str = "") -> dict[str, Any]:
-    """Chạy Playwright trong app mục tiêu; không nhận shell command tùy ý."""
+def run_tests(relative_path: str, timeout_seconds: int = 300, staging_url: str = "") -> dict[str, Any]:
+    """Chạy đúng một file .spec.ts trong app mục tiêu, chỉ định bằng relative_path."""
     return _run_tests(relative_path, timeout_seconds, staging_url, verify_results=True)
 
 
@@ -68,16 +100,7 @@ def _run_tests(relative_path: str, timeout_seconds: int, staging_url: str,
                verify_results: bool = False) -> dict[str, Any]:
     _debug_log(f"START relative_path={relative_path!r} timeout_seconds={timeout_seconds} target_root={TARGET_ROOT}")
     app_root = TARGET_ROOT / "app"
-    test_arg = "e2e/tests/ai-generated"
-    if relative_path:
-        relative = Path(relative_path)
-        path = app_root / relative
-        test_roots = (("tests",), ("e2e", "tests"))
-        if (relative.anchor or ".." in relative.parts or
-                not any(relative.parts[:len(root)] == root for root in test_roots)
-                or not path.name.endswith(".spec.ts") or path.resolve() != path or not path.is_file()):
-            raise ValueError("Chỉ chạy spec TypeScript trong tests/ hoặc e2e/tests/ của app")
-        test_arg = relative.as_posix()
+    test_arg = _existing_spec_path(relative_path).relative_to(app_root).as_posix()
 
     if staging_url:
         match = STAGING_URL.fullmatch(staging_url)
@@ -89,9 +112,7 @@ def _run_tests(relative_path: str, timeout_seconds: int, staging_url: str,
     if not playwright_cli.is_file():
         raise RuntimeError("Không tìm thấy Playwright CLI trong app/node_modules/playwright/cli.js")
     artifact_dir = Path(tempfile.mkdtemp(prefix="ci-failure-testgen-"))
-    test_filter = r"[\\\\/]".join(map(re.escape, test_arg.split("/")))
-    if relative_path:
-        test_filter = r"[\\\\/]" + test_filter + "$"
+    test_filter = r"[\\\\/]" + r"[\\\\/]".join(map(re.escape, test_arg.split("/"))) + "$"
     command = [node, str(playwright_cli), "test", test_filter,
                "--reporter=line", "--output", str(artifact_dir)]
     with tempfile.TemporaryDirectory(prefix="cfa-playwright-config-") as directory:

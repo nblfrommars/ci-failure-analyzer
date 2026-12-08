@@ -158,6 +158,23 @@ Nếu có command ID, mở **Systems Manager → Run Command → Command history
 
 **Đối chứng:** audit `74`, [build run 46725638265, attempt 2](https://github.com/nblfrommars/ci-sandbox/actions/runs/46725638265/attempts/2). Khi trình bày, phân biệt Playwright CI ở GitHub và Playwright E2E của CFA chạy trên staging.
 
+### Ca 1 với Demo notes và MongoDB Atlas
+
+Trong `ci-sandbox`, màn hình **Demo notes** dùng `GET /api/demo-notes` để tải ghi chú và `POST /api/demo-notes` để thêm ghi chú. Backend lưu vào collection `demo_notes` nếu có `MONGODB_URI`. CI và các môi trường chưa cấu hình URI dùng bộ nhớ tạm trong tiến trình Node.js. Khi URI đã cấu hình nhưng kết nối lỗi, API ghi chú trả HTTP `503`. Work items và health check vẫn dùng các endpoint riêng.
+
+Trong Atlas, tạo database user có quyền `readWrite` trên database cần dùng. Lấy URI ở **Connect → Drivers → Node.js**. Thêm IP public đi ra Internet của máy chạy staging và của EC2 vào **IP Access List** nếu cả hai dùng Atlas. [Hướng dẫn kết nối Atlas](https://www.mongodb.com/docs/atlas/driver-connection/)
+
+Với staging, tạo `deploy/.env.mongodb.local` trong repo CFA. Điền URI thật và lưu file trên máy đã cài Docker:
+
+```dotenv
+MONGODB_URI=mongodb+srv://<db-user>:<db-password>@<cluster-host>/?retryWrites=true&w=majority
+MONGODB_DATABASE=ci_sandbox_staging
+```
+
+Với EC2, đồng bộ cấu hình từ `ci-sandbox/deploy/production/compose.yml` vào `/opt/ci-sandbox-production/compose.yml` đang được SSM dùng. Sau đó tạo `/opt/ci-sandbox-production/.env.mongodb.local` với URI của database user dành cho production và `MONGODB_DATABASE=ci_sandbox_production`. Hạn chế quyền đọc file bằng `chmod 600`. Compose sẽ nạp file khi worker deploy image đã duyệt. [Cách Compose nạp biến vào container](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/)
+
+Commit các file code của tính năng Demo notes ở `ci-sandbox`, rồi push vào `main`. Sau khi Playwright CI và build image cùng pass, CFA deploy staging và gọi Test Agent. Để chứng minh sinh test, kiểm tra trace có `write_test` rồi `run_tests` trên chính file mới. Ca E2E phù hợp là nhập một ghi chú mẫu, bấm **Add note**, thấy ghi chú trong danh sách và vẫn thấy sau khi tải lại trang. Khi audit báo pass và ghi đúng đường dẫn spec mới, duyệt yêu cầu Telegram cho SHA đang demo rồi kiểm tra kết quả trên EC2. Giữ URI và spec local ngoài commit code trong ca này.
+
 ## 4. Ca 2 — Test Agent sinh test Playwright
 
 Ca này trình bày trực tiếp năng lực sinh test. Dùng staging healthy và một hành vi hiện có nhưng chưa được các spec trong checkout bao phủ, hoặc chuẩn bị một thay đổi giao diện hợp lệ trên nhánh demo trước buổi trình bày.

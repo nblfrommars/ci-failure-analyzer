@@ -101,6 +101,10 @@ public class OrchestratorPipeline {
                     "test", "test_staging_url_unverified", null);
         }
         if ("ok".equals(status) && output.path("passed").asBoolean() && failures.isEmpty()) {
+            if (!TestInventory.isSpecPath(output.path("test_path").asText(""))) {
+                return coordinator.transition(context, OrchestratorEvent.TEST_NEEDS_HUMAN,
+                        "test", "test_spec_path_invalid", null);
+            }
             ObjectNode tested = ((ObjectNode) reply).deepCopy();
             tested.remove("tested_image");
             tested.remove("production_binding");

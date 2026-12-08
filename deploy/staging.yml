@@ -2,6 +2,10 @@ services:
   ci-sandbox:
     image: ${CI_SANDBOX_IMAGE:-ghcr.io/nblfrommars/ci-sandbox:latest}
     pull_policy: always
+    env_file:
+      - path: ./.env.mongodb.local
+        required: false
+        format: raw
     environment:
       BACKEND_STARTUP_FAILURE: ${BACKEND_STARTUP_FAILURE:-false}
     ports:

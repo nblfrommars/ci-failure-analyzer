@@ -6,11 +6,18 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.TreeSet;
 
 final class TestInventory {
     private TestInventory() {
+    }
+
+    static boolean isSpecPath(String path) {
+        return (path.startsWith("tests/") || path.startsWith("e2e/tests/"))
+                && path.endsWith(".spec.ts") && TestChangeContext.safePath(path)
+                && Arrays.stream(path.split("/", -1)).noneMatch(part -> part.isEmpty() || part.equals(".") || part.equals(".."));
     }
 
     static List<String> list(RepoConfig.Test test) {

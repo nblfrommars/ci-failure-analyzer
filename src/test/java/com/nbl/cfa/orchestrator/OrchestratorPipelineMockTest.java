@@ -79,6 +79,25 @@ class OrchestratorPipelineMockTest {
         verify(agentClient, never()).call(eq("triage"), any());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "e2e/tests/ai-generated", "app/src/counter.spec.ts", "tests/../counter.spec.ts"})
+    void doesNotAcceptPassingResultWithoutAnAllowedSpecPath(String path) {
+        when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", "{}"));
+        var testResult = testReply("run-test", true);
+        ((tools.jackson.databind.node.ObjectNode) testResult.payload().path("output")).put("test_path", path);
+        when(agentClient.call(eq("test"), any())).thenReturn(testResult);
+
+        var result = pipeline.run(initial(), task("deploy"), task("test"),
+                task("triage"), task("deploy"), task("test"));
+
+        assertEquals(OrchestratorState.NEEDS_HUMAN, result.run().state());
+        verify(auditStore).recordTransition(eq(7L), eq(OrchestratorState.TESTING),
+                eq(OrchestratorEvent.TEST_NEEDS_HUMAN), eq(OrchestratorState.NEEDS_HUMAN),
+                eq("test"), eq("test_spec_path_invalid"), any());
+        verify(auditStore, never()).recordTransition(anyLong(), any(), eq(OrchestratorEvent.TEST_PASSED),
+                any(), any(), any(), any());
+    }
+
     @Test
     void rejectsDeploymentUrlOutsideTheRegistry() {
         String image = "ghcr.io/nblfrommars/ci-sandbox:sha-" + "a".repeat(40);
@@ -118,7 +137,7 @@ class OrchestratorPipelineMockTest {
         verify(agentClient).call(eq("triage"), request.capture());
         var input = request.getValue().input();
         assertEquals(sha, input.get("head_sha"));
-        assertEquals("counter.spec.ts", input.get("test_path"));
+        assertEquals("tests/counter.spec.ts", input.get("test_path"));
         assertEquals("[redacted]\nexpected 1 received 0", input.get("output_tail"));
         assertEquals("ci-failure-testgen-a1b2c3d4", input.get("artifact_ref"));
         assertEquals("counter", ((JsonNode) input.get("failures")).get(0).path("title").asText());
@@ -197,7 +216,7 @@ class OrchestratorPipelineMockTest {
 
         assertEquals(OrchestratorState.NEEDS_HUMAN, result.run().state());
         verify(agentClient).call("triage", new AgentTask("run-triage", "triage", Map.of(
-                "mock", true, "test_path", "counter.spec.ts", "failures",
+                "mock", true, "test_path", "tests/counter.spec.ts", "failures",
                 jsonMapper.readTree("[{\"title\":\"counter\",\"error\":\"HTTP 500\"}]"))));
     }
 
@@ -244,7 +263,7 @@ class OrchestratorPipelineMockTest {
 
     private StaleTestSupport.Spec mockHeal(String validation) throws Exception {
         var repo = new RepoRegistry(Path.of("config/repos.yml")).find("nblfrommars/ci-sandbox").orElseThrow();
-        var spec = new StaleTestSupport.Spec(repo, 99, 123, "counter.spec.ts", Path.of("counter.spec.ts"), ORIGINAL);
+        var spec = new StaleTestSupport.Spec(repo, 99, 123, "tests/counter.spec.ts", Path.of("counter.spec.ts"), ORIGINAL);
         when(agentClient.call(eq("deploy"), any())).thenReturn(result("ok", """
                 {"output":{"image":"%s","health":"healthy","url":"%s","previous_image":"%s"}}
                 """.formatted(IMAGE, STAGING, BASELINE)), reply("""
@@ -261,7 +280,7 @@ class OrchestratorPipelineMockTest {
                     """.formatted(test.taskId()));
         });
         when(agentClient.call(eq("triage"), any())).thenReturn(triageReply("STALE_TEST"));
-        when(staleTests.load(any(), eq("counter.spec.ts"))).thenReturn(spec);
+        when(staleTests.load(any(), eq("tests/counter.spec.ts"))).thenReturn(spec);
         when(staleTests.selectors(any())).thenReturn(List.of("getByText('old label')"));
         when(staleTests.apply(any(), eq("getByText('old label')"), eq("getByText('new label')"))).thenReturn(REPAIRED);
         when(staleTests.validate(spec, REPAIRED, IMAGE, STAGING)).thenReturn(jsonMapper.readTree("""
@@ -343,7 +362,7 @@ class OrchestratorPipelineMockTest {
         String failures = passed ? "[]" : "[{\"title\":\"counter\",\"error\":\"HTTP 500\"}]";
         JsonNode payload = jsonMapper.readTree("""
                 {"task_id":"%s","status":"%s","summary":"Playwright result",
-                 "output":{"passed":%s,"failures":%s,"test_path":"counter.spec.ts","staging_url":"%s"}}
+                 "output":{"passed":%s,"failures":%s,"test_path":"tests/counter.spec.ts","staging_url":"%s"}}
                 """.formatted(taskId, passed ? "ok" : "failed", passed, failures, STAGING));
         return new AgentInvocationResult("test", false, 0, payload, "");
     }
